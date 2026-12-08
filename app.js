@@ -68,9 +68,17 @@ function analyzeAll() {
     try { st.res[s] = E.analyze(d, st.reg, null, opt()); } catch (e) { console.warn(s, e); }
   }
 }
+const DEC = LS.get('dec', {}); // cena o 9:00 w dniu decyzji, per pozycja
 function posRes(p) {
   const d = st.candles[p.sym]; if (!d) return null;
-  return E.analyze(d, st.reg, { date: p.date, price: p.priceUsd }, opt());
+  const r = E.analyze(d, st.reg, { date: p.date, price: p.priceUsd, decision: DEC[p.id] }, opt());
+  if (r.pos.phase === 'czekam' && !DEC['_busy' + p.id]) { // pobierz cenę z 9:00 i przelicz
+    DEC['_busy' + p.id] = 1;
+    fetch(`${API}/klines?symbol=${p.sym}USDT&interval=1m&startTime=${r.pos.decT}&limit=1`).then(x => x.json()).then(k => {
+      if (k[0]) { DEC[p.id] = { t: r.pos.decT, price: +k[0][1] }; LS.set('dec', Object.fromEntries(Object.entries(DEC).filter(([key]) => !key.startsWith('_')))); route(true); }
+    }).catch(() => {}).finally(() => { delete DEC['_busy' + p.id]; });
+  }
+  return r;
 }
 
 // ---------- pilnowanie w tle: serwer Sygnału na VPS pilnuje pozycji co minutę i pisze na WhatsApp ----------
@@ -168,7 +176,8 @@ function verdictHtml(s, r, p) {
   const hold = cs?.medDaysWin || pool?.medDaysWin || 30;
   if (p) {
     const x = r.pos;
-    const txt = { SPRZEDAJ: 'Sprzedaj teraz.', UWAGA: 'Trzymaj, ale uważaj.', TRZYMAJ: 'Trzymaj. Trend trwa.' }[x.state];
+    const txt = x.phase === 'noc' ? 'Dzień zamknął się pod stopem. Nic nie rób w nocy – o 9:00 dostaniesz jasną decyzję: sprzedać czy trzymać.'
+      : { SPRZEDAJ: 'Sprzedaj teraz.', UWAGA: 'Trzymaj, ale uważaj.', TRZYMAJ: 'Trzymaj. Trend trwa.' }[x.state];
     return `<div class="verdict v-${x.state}"><div class="big">${x.state}</div><p>${txt}</p>
       ${x.reasons.length ? `<ul>${x.reasons.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
       <div class="plan">
@@ -373,7 +382,7 @@ function renderInfo() {
     <h3>Zasada kupna (testowana)</h3>
     <ul><li>Bitcoin jest nad rosnącą średnią 200-dniową, czyli cały rynek jest w hossie.</li><li>Moneta jest nad swoją średnią 200-dniową.</li><li>Dzień zamyka się na najwyższym poziomie od 50 dni (wybicie).</li></ul>
     <h3>Zasada sprzedaży</h3>
-    <ul><li>Stop startowy: cena zakupu minus 2,5× dzienna zmienność (ATR).</li><li>Potem stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× ATR. Przy bardzo dużych wahaniach może lekko się obniżyć, żeby nie wyrzuciło Cię przypadkiem (w testach dawało to lepsze wyniki niż stop, który nigdy nie schodzi).</li><li>Liczy się cena na koniec dnia (dzień na giełdzie kończy się o 01:00 naszego czasu). Chwilowy spadek pod stop w ciągu dnia to tylko UWAGA, bo często od razu odbija. W testach sprzedawanie na takich spadkach dawało prawie o połowę mniejszy zysk.</li><li>Gdy dzień zamknie się pod stopem, przychodzi SPRZEDAJ. Nie musisz wstawać w nocy: sprzedaż rano wychodzi tak samo. Jeśli do rana cena wróci nad stop, SPRZEDAJ zmienia się w UWAGA i trzymasz dalej (w testach tak było lepiej).</li><li>SPRZEDAJ także wtedy, gdy po 20 dniach pozycja nadal nie jest na plusie.</li><li>UWAGA, gdy RSI jest przegrzany, MACD zawraca albo cena jest tuż nad stopem.</li></ul>
+    <ul><li>Stop startowy: cena zakupu minus 2,5× dzienna zmienność (ATR).</li><li>Potem stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× ATR. Przy bardzo dużych wahaniach może lekko się obniżyć, żeby nie wyrzuciło Cię przypadkiem (w testach dawało to lepsze wyniki niż stop, który nigdy nie schodzi).</li><li>Liczy się cena na koniec dnia (dzień na giełdzie kończy się o 01:00 naszego czasu). Chwilowy spadek pod stop w ciągu dnia to tylko UWAGA, bo często od razu odbija. W testach sprzedawanie na takich spadkach dawało prawie o połowę mniejszy zysk.</li><li>Gdy dzień zamknie się pod stopem, w nocy dostajesz tylko informację: „nic nie rób, decyzja o 9:00”. <b>O 9:00 przychodzi jedna jasna wiadomość</b>: 🚨 SPRZEDAJ teraz (cena nadal pod stopem) albo ✅ TRZYMAJ (cena wróciła nad stop). Testy na danych 4-godzinnych: decyzja o 9:00 wypadała najlepiej, lepiej niż o 1:00, 5:00 czy 13:00.</li><li>SPRZEDAJ także wtedy, gdy po 20 dniach pozycja nadal nie jest na plusie.</li><li>UWAGA, gdy RSI jest przegrzany, MACD zawraca albo cena jest tuż nad stopem.</li></ul>
     <h3>Dlaczego tak, a nie Fibonacci i świeczki</h3>
     <p>Przetestowałem na historii kilka podejść: punktację z formacji (wyższe szczyty i dołki, odbicia od Fibonacciego 38–62%, przecięcia średnich, MACD, RSI, wolumen), łapanie dołków po wyprzedaniu i wybicia. Formacje i Fibonacci po opłatach Revoluta traciły. Łapanie dołków traciło zawsze. Wybicia z filtrem rynku zarabiały. Formacje zostały w aplikacji jako opis i „siła trendu”, ale o KUP decyduje to, co działało.</p>
     ${P ? `<div class="card"><h3>Wyniki na ${Object.keys(s.coins).length} monetach, ${P.n} transakcji</h3>

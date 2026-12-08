@@ -27,6 +27,10 @@ async function livePrices(syms) {
     last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
   }
 }
+// cena w chwili decyzji (9:00): otwarcie świecy 1-minutowej
+async function priceAt(sym, t) {
+  try { const r = await fetch(`${API}/klines?symbol=${sym}USDT&interval=1m&startTime=${t}&limit=1`); const k = (await r.json())[0]; return k ? +k[1] : null; } catch { return null; }
+}
 let rate = { v: 4, t: 0 };
 async function plnRate() {
   if (Date.now() - rate.t < 30 * 60e3) return rate.v;
@@ -55,12 +59,20 @@ export async function check(positions, state, { full = true } = {}) {
   for (const p of positions) {
     try {
       const d = cache[p.sym]?.d; if (!d) continue;
-      const r = E.analyze(d, reg, { date: p.date, price: p.priceUsd }, { ...E.DEFAULTS, feePct: p.feePct ?? 1.75 }), x = r.pos, k = 'pos:' + p.id;
+      const o = { ...E.DEFAULTS, feePct: p.feePct ?? 1.75 }, dk = 'dec:' + p.id;
+      let r = E.analyze(d, reg, { date: p.date, price: p.priceUsd, decision: state[dk] }, o);
+      if (r.pos.phase === 'czekam') { const dp = await priceAt(p.sym, r.pos.decT); if (dp) { state[dk] = { t: r.pos.decT, price: dp }; r = E.analyze(d, reg, { date: p.date, price: p.priceUsd, decision: state[dk] }, o); } }
+      if (state[dk]) seen.add(dk);
+      const x = r.pos, k = 'pos:' + p.id, day = new Date(x.closeDay).toISOString().slice(0, 10);
       const prev = state[k];
-      if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ', 'sell', `SPRZEDAJ ${p.sym}`,
-        `Powód: ${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nNie musisz wstawać w nocy: sprzedaż rano wychodzi w testach tak samo. Jeśli do rana cena wróci nad stop ${pln(x.stop)}, napiszę, że możesz trzymać.\nPo sprzedaży kliknij „Sprzedałem” w aplikacji.`);
+      if (x.phase === 'noc') send(k, 'NOC:' + day, 'warn', `${p.sym}: dzień zamknął się pod stopem`,
+        `Nic nie rób w nocy. *O 9:00 napiszę jasno: sprzedać czy trzymać.*\nTeraz ${pln(r.price)}, stop ${pln(x.stop)}, wynik ${pc(x.pl)}.`);
+      else if (x.phase === 'trzymaj' && !x.liveBelowStop) send(k, 'TRZYMAJ9:' + day, 'ok', `${p.sym}: TRZYMAJ`,
+        `O 9:00 cena była z powrotem nad stopem, więc trzymasz dalej.\nTeraz ${pln(r.price)}, stop ${pln(x.stop)}, wynik ${pc(x.pl)}.`);
+      else if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ:' + day, 'sell', `SPRZEDAJ ${p.sym} teraz`,
+        `Powód: ${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nPo sprzedaży kliknij „Sprzedałem” w aplikacji.`);
       else if (x.state === 'UWAGA') {
-        send(k, x.recovered ? 'UWAGA-odbicie' : x.liveBelowStop ? 'UWAGA-stop' : 'UWAGA', 'warn', x.recovered ? `${p.sym}: cena wróciła nad stop` : `UWAGA ${p.sym}`, `${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}).\nOd teraz piszę częściej.`);
+        send(k, x.liveBelowStop ? 'UWAGA-stop' : 'UWAGA', 'warn', `UWAGA ${p.sym}`, `${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}).\nOd teraz piszę częściej.`);
         const uk = 'upd:' + p.id; seen.add(uk);
         const u = state[uk] || (state[uk] = { price: r.price, t: Date.now() });
         const move = r.price / u.price - 1;
@@ -70,6 +82,7 @@ export async function check(positions, state, { full = true } = {}) {
         }
         if (r.price / x.stop - 1 < 0.015 && !x.liveBelowStop) send('near:' + p.id, '1', 'warn', `${p.sym} tuż nad stopem`, `Cena ${pln(r.price)}, stop ${pln(x.stop)}. Liczy się zamknięcie dnia o 01:00.`);
       } else {
+        if (prev?.startsWith('TRZYMAJ9')) { state[k] = 'TRZYMAJ'; seen.add(k); } else
         send(k, 'TRZYMAJ', 'ok', prev?.startsWith('UWAGA') ? `${p.sym} wraca do TRZYMAJ` : prev ? `${p.sym}: TRZYMAJ` : `Pilnuję ${nameOf(p.sym)}`,
           `${prev?.startsWith('UWAGA') ? 'Zagrożenie minęło, trend trwa.' : 'Pozycja przyjęta. Sprawdzam ją co minutę i napiszę, gdy coś się zmieni.'}\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)}.`);
       }

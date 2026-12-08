@@ -201,6 +201,14 @@ export function exitCheck(S, i, pos, opt = DEFAULTS) {
   }
   return { sell, warn, stop: effStop, peak, reasons };
 }
+// Godzina decyzji po zamknięciu dnia pod stopem: 9:00 czasu polskiego (test na danych 4h: najlepiej od 2023)
+export const DECISION_HOUR = 9;
+export function decisionTime(dayStartUtc) { // dayStartUtc = początek doby UTC, w której zapada decyzja
+  const probe = new Date(dayStartUtc + 12 * 3600e3);
+  const pl = new Date(probe.toLocaleString('en-US', { timeZone: 'Europe/Warsaw' })), utc = new Date(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
+  const off = Math.round((pl - utc) / 3600e3); // 1 zimą, 2 latem
+  return dayStartUtc + (DECISION_HOUR - off) * 3600e3;
+}
 const fmt = x => x >= 100 ? x.toFixed(0) : x >= 1 ? x.toFixed(2) : x.toPrecision(3);
 
 // ---------- backtest ----------
@@ -273,13 +281,26 @@ export function analyze(candles, reg, pos, opt = DEFAULTS) {
     // - liczy się zamknięcie dnia (01:00); chwilowy spadek pod stop w ciągu dnia to tylko UWAGA (sprzedaż na nim: wyraźnie gorzej),
     // - sprzedaż rano zamiast o 01:00 wychodzi tak samo dobrze,
     // - jeśli po zamknięciu pod stopem cena wróciła nad stop, lepiej trzymać dalej (lekko lepiej niż sprzedawać).
-    const f = o.feePct / 100, below = price < x.stop, lastSell = x.sell, stopBased = lastSell && S.c[i] < x.stop && !x.reasons.some(r => r.includes('stoi w miejscu'));
-    let state = 'TRZYMAJ';
-    if (lastSell && (!stopBased || below)) state = 'SPRZEDAJ';
-    else if (lastSell || below || x.warn) state = 'UWAGA';
+    const f = o.feePct / 100, below = price < x.stop, lastSell = x.sell;
+    const stopBased = lastSell && S.c[i] < x.stop && !x.reasons.some(r => r.includes('stoi w miejscu'));
+    let state = below || x.warn ? 'UWAGA' : 'TRZYMAJ', phase = null, decT = null;
+    if (lastSell) {
+      decT = decisionTime(S.t[i] + 864e5);
+      if (Date.now() < decT) { phase = 'noc'; state = 'UWAGA'; }
+      else {
+        const dp = pos.decision && pos.decision.t === decT ? pos.decision.price : null; // cena o 9:00
+        if (!stopBased) { phase = 'decyzja'; state = 'SPRZEDAJ'; }
+        else if (dp == null) { phase = 'czekam'; state = below ? 'SPRZEDAJ' : 'UWAGA'; }
+        else if (dp < x.stop) { phase = 'decyzja'; state = 'SPRZEDAJ'; }
+        else { phase = 'trzymaj'; state = below ? 'UWAGA' : 'TRZYMAJ'; }
+      }
+    }
     res.pos = { ...x, pl: (price * (1 - f)) / (pos.price * (1 + f)) - 1, plGross: price / pos.price - 1,
-      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: below, recovered: lastSell && stopBased && !below, state };
-    if (res.pos.recovered) res.pos.reasons = [`dzień zamknął się pod stopem, ale cena wróciła nad stop – trzymaj dalej, pilnuję`];
+      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: below, phase, decT, closeDay: S.t[i], state };
+    const godz = `${DECISION_HOUR}:00`;
+    if (phase === 'noc') res.pos.reasons = [stopBased ? `dzień zamknął się pod stopem. Decyzja o ${godz} – w nocy nic nie rób` : `${x.reasons.join('; ')}. Sprzedaj po ${godz}`];
+    else if (phase === 'trzymaj') res.pos.reasons = [`dzień zamknął się pod stopem, ale o ${godz} cena była z powrotem nad stopem – trzymasz dalej`].concat(below ? ['teraz znów pod stopem – liczy się dzisiejsze zamknięcie (01:00)'] : []);
+    else if (phase === 'decyzja' && stopBased) res.pos.reasons = [`dzień zamknął się pod stopem i o ${godz} cena nadal była pod stopem – trend się skończył`];
     else if (!lastSell && below) res.pos.reasons.unshift('cena spadła pod stop – liczy się zamknięcie dnia (01:00). Nie sprzedawaj w panice w trakcie dnia');
     return res;
   }
