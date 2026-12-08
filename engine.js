@@ -264,18 +264,23 @@ export function analyze(candles, reg, pos, opt = DEFAULTS) {
     // odtwórz pozycję od dnia zakupu; świeca dnia zakupu liczy się tylko zamknięciem (szczyt mógł być przed zakupem)
     const idx = S.t.findIndex(t => t + 864e5 > pos.date); // -1 = kupione dziś (po ostatnim zamknięciu)
     const p = { entryIdx: idx < 0 ? i + 1 : idx, entryPrice: pos.price, entryAtr: S.atr[Math.max((idx < 0 ? i + 1 : idx) - 1, 0)] || S.atr[i], peak: pos.price };
-    let x = { sell: false, warn: false, stop: pos.price - o.initMult * p.entryAtr, peak: pos.price, reasons: [] }, soldAt = null;
+    let x = { sell: false, warn: false, stop: pos.price - o.initMult * p.entryAtr, peak: pos.price, reasons: [] };
     if (idx >= 0) for (let j = idx; j <= i; j++) {
       const save = S.h[j]; if (j === idx) S.h[j] = Math.max(S.c[j], pos.price);
       x = exitCheck(S, j, p, o); S.h[j] = save; p.peak = x.peak;
-      if (x.sell) { soldAt = j; break; } // sygnał sprzedaży zostaje, nawet jeśli cena potem odbiła
     }
-    const f = o.feePct / 100, below = price < x.stop;
+    // Zasady sprawdzone na danych 4-godzinnych 2019–2026:
+    // - liczy się zamknięcie dnia (01:00); chwilowy spadek pod stop w ciągu dnia to tylko UWAGA (sprzedaż na nim: wyraźnie gorzej),
+    // - sprzedaż rano zamiast o 01:00 wychodzi tak samo dobrze,
+    // - jeśli po zamknięciu pod stopem cena wróciła nad stop, lepiej trzymać dalej (lekko lepiej niż sprzedawać).
+    const f = o.feePct / 100, below = price < x.stop, lastSell = x.sell, stopBased = lastSell && S.c[i] < x.stop && !x.reasons.some(r => r.includes('stoi w miejscu'));
+    let state = 'TRZYMAJ';
+    if (lastSell && (!stopBased || below)) state = 'SPRZEDAJ';
+    else if (lastSell || below || x.warn) state = 'UWAGA';
     res.pos = { ...x, pl: (price * (1 - f)) / (pos.price * (1 + f)) - 1, plGross: price / pos.price - 1,
-      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: below, soldAt: soldAt !== null ? S.t[soldAt] : null,
-      state: x.sell ? 'SPRZEDAJ' : below || x.warn ? 'UWAGA' : 'TRZYMAJ' };
-    // test na historii: sprzedaż w trakcie dnia na chwilowym spadku pod stop wypadała dużo gorzej niż sprzedaż po zamknięciu dnia
-    if (!x.sell && below) res.pos.reasons.unshift('cena spadła pod stop – jeśli dzień zamknie się poniżej (o 01:00), przyjdzie SPRZEDAJ. Nie sprzedawaj w panice w trakcie dnia');
+      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: below, recovered: lastSell && stopBased && !below, state };
+    if (res.pos.recovered) res.pos.reasons = [`dzień zamknął się pod stopem, ale cena wróciła nad stop – trzymaj dalej, pilnuję`];
+    else if (!lastSell && below) res.pos.reasons.unshift('cena spadła pod stop – liczy się zamknięcie dnia (01:00). Nie sprzedawaj w panice w trakcie dnia');
     return res;
   }
   const sig = entrySignal(S, i, o);

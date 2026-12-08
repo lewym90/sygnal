@@ -58,9 +58,9 @@ export async function check(positions, state, { full = true } = {}) {
       const r = E.analyze(d, reg, { date: p.date, price: p.priceUsd }, { ...E.DEFAULTS, feePct: p.feePct ?? 1.75 }), x = r.pos, k = 'pos:' + p.id;
       const prev = state[k];
       if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ', 'sell', `SPRZEDAJ ${p.sym}`,
-        `Powód: ${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nSprzedaj w Revolucie i kliknij „Sprzedałem” w aplikacji.`);
+        `Powód: ${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nNie musisz wstawać w nocy: sprzedaż rano wychodzi w testach tak samo. Jeśli do rana cena wróci nad stop ${pln(x.stop)}, napiszę, że możesz trzymać.\nPo sprzedaży kliknij „Sprzedałem” w aplikacji.`);
       else if (x.state === 'UWAGA') {
-        send(k, x.liveBelowStop ? 'UWAGA-stop' : 'UWAGA', 'warn', `UWAGA ${p.sym}`, `${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}).\nOd teraz piszę częściej.`);
+        send(k, x.recovered ? 'UWAGA-odbicie' : x.liveBelowStop ? 'UWAGA-stop' : 'UWAGA', 'warn', x.recovered ? `${p.sym}: cena wróciła nad stop` : `UWAGA ${p.sym}`, `${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}).\nOd teraz piszę częściej.`);
         const uk = 'upd:' + p.id; seen.add(uk);
         const u = state[uk] || (state[uk] = { price: r.price, t: Date.now() });
         const move = r.price / u.price - 1;
