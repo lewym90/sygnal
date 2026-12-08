@@ -47,8 +47,7 @@ async function getRate() {
 async function load() {
   const btn = $('#refresh'); btn.classList.add('spin');
   try {
-    const [rate, stats, btc, cfg] = await Promise.all([getRate(), fetch('stats.json').then(r => r.json()).catch(() => null), klines('BTC'), fetch('config.json').then(r => r.json()).catch(() => ({}))]);
-    st.cfg = cfg;
+    const [rate, stats, btc] = await Promise.all([getRate(), fetch('stats.json').then(r => r.json()).catch(() => null), klines('BTC')]);
     st.rate = rate; LS.set('rate', rate); st.stats = stats;
     st.candles.BTC = btc; st.reg = E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined));
     const syms = [...new Set([...coinList().map(c => c[0]), ...st.pos.map(p => p.sym)])].filter(s => s !== 'BTC');
@@ -312,9 +311,7 @@ function renderInfo() {
         <li>Na GitHubie: repo <b>sygnal</b> → Settings → Secrets and variables → Actions → <b>New repository secret</b>, dwa razy:<br>
           <b class="num">GONIEC_URL</b> = <span class="num">https://188-68-247-201.sslip.io/goniec-api</span><br>
           <b class="num">GONIEC_KLUCZ</b> = klucz z punktu 1</li></ol>
-      <details><summary class="note">Zamiast WhatsAppa albo dodatkowo: aplikacja ntfy</summary>
-        <p class="note">W aplikacji ntfy dodaj temat <b class="num">${esc(st.cfg?.ntfyTopic || '…')}</b>. Przychodzą tam te same wiadomości.</p>
-        <button class="ghost wide" id="copyTopic">Kopiuj nazwę tematu</button></details></div>
+</div>
     <div class="card"><h3>Krok 2. Klucz do zapisu pozycji</h3>
       <p>Po kliknięciu „Kupiłem” aplikacja zapisuje pozycję w repozytorium sygnal, a serwer ją stamtąd czyta. Potrzebny jest do tego klucz (token):</p>
       <ol><li>Otwórz <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
@@ -361,7 +358,6 @@ document.addEventListener('click', async e => {
   else if (t.id === 'resync') { t.textContent = 'Wysyłam…'; await syncPositions(); renderWallet(); }
   else if (t.id === 'saveTok') { const v = $('#tok').value.trim(); LS.set('ghToken', v); t.textContent = 'Sprawdzam…'; const r = await syncPositions();
     $('#tokMsg').textContent = r === 'ok' ? 'Działa ✓ Pozycje wysłane. Za chwilę dostaniesz na WhatsAppie potwierdzenie „Pilnuję…”.' : r === 'off' ? 'Token usunięty.' : 'Nie działa (' + r + '). Sprawdź, czy token ma dostęp do repo sygnal i uprawnienie Contents: Read and write.'; t.textContent = 'Zapisz'; }
-  else if (t.id === 'copyTopic') { try { await navigator.clipboard.writeText(st.cfg.ntfyTopic); t.textContent = 'Skopiowano ✓'; } catch { t.textContent = st.cfg?.ntfyTopic; } }
   else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; LS.set('settings', st.set); analyzeAll(); t.textContent = 'Zapisano'; }
   else if (t.id === 'addBtn') { const s = $('#addSym').value.trim().toUpperCase().replace(/USDT$/, ''); if (!s) return;
     try { st.candles[s] = await klines(s); st.extra = [...new Set([...st.extra, s])]; LS.set('extra', st.extra); analyzeAll(); renderInfo(); } catch { $('#addSym').value = ''; $('#addSym').placeholder = 'Nie ma pary ' + s + '/USDT'; } }

@@ -1,5 +1,5 @@
-const V = 'sygnal-v3';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'coins.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'config.json'];
+const V = 'sygnal-v4';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'coins.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {

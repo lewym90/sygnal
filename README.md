@@ -6,6 +6,6 @@ PWA, która mówi, kiedy kupić i kiedy sprzedać kryptowaluty dostępne w Revol
 - **SPRZEDAJ**: zamknięcie pod stopem kroczącym (szczyt od zakupu minus 3×ATR; stop startowy: zakup minus 2,5×ATR).
 - Dane: publiczne API Binance (`data-api.binance.vision`), kurs USD/PLN z CoinGecko.
 - `tools/build-stats.mjs`: pełny backtest, zapisuje `stats.json` (co poniedziałek przez GitHub Actions).
-- `tools/watch.mjs`: co ~10 min (GitHub Actions) pilnuje pozycji z `positions.json` i rynku, wysyła push przez ntfy.sh (temat w `config.json`). Aplikacja zapisuje `positions.json` tokenem użytkownika.
+- `tools/watch.mjs`: co ~10 min (GitHub Actions) pilnuje pozycji z `positions.json` i rynku, wysyła wiadomości na WhatsApp przez Gońca (sekrety `GONIEC_URL`, `GONIEC_KLUCZ`). Aplikacja zapisuje `positions.json` tokenem użytkownika.
 
 To nie jest porada inwestycyjna.

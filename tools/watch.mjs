@@ -1,13 +1,12 @@
 // Pilnowanie na bieżąco (co ~10 min przez GitHub Actions):
 // - Twoje pozycje z positions.json: SPRZEDAJ / UWAGA / cena pod stopem
 // - wczesne ostrzeżenie: moneta właśnie przebija poziom KUP (potwierdzenie po zamknięciu dnia)
-// Wysyła push przez ntfy.sh tylko przy zmianie stanu (pamięć w state.json).
+// Wysyła wiadomość na WhatsApp (Goniec) tylko przy zmianie stanu (pamięć w state.json).
 import fs from 'fs';
 import * as E from '../engine.js';
 import { COINS } from '../coins.js';
 const root = new URL('../', import.meta.url);
 const read = (f, d) => { try { return JSON.parse(fs.readFileSync(new URL(f, root))); } catch { return d; } };
-const { ntfyTopic } = read('config.json', {});
 const positions = read('positions.json', []);
 const state = read('state.json', {});
 const API = 'https://data-api.binance.vision/api/v3';
@@ -61,7 +60,6 @@ if (reg.now) for (const [s, name] of COINS) {
 send('regime', String(reg.now), reg.now ? 'Rynek odwrócił się w górę' : 'Rynek w trendzie spadkowym',
   reg.now ? 'Bitcoin wrócił nad rosnącą średnią 200-dniową. Sygnały KUP znowu aktywne.' : 'Bitcoin jest pod średnią 200-dniową. Nie otwieraj nowych pozycji.', 4, 'globe_with_meridians');
 for (const k of Object.keys(state)) if (/^(pos|ms|upd|near):/.test(k)) if (!seen.has(k)) delete state[k]; // sprzedane pozycje
-const ascii = s => s.replace(/[^\x20-\x7e]/g, c => ({ 'Ł': 'L', 'ł': 'l', 'ś': 's', 'Ś': 'S', 'ż': 'z', 'Ż': 'Z', 'ź': 'z', 'ą': 'a', 'ę': 'e', 'ó': 'o', 'ć': 'c', 'ń': 'n' }[c] || ''));
 const first = !fs.existsSync(new URL('state.json', root));
 console.log(first ? '(pierwsze uruchomienie: zapamiętuję stan bez wysyłania)' : '', msgs);
 const APP = 'https://lewym90.github.io/sygnal/';
@@ -75,8 +73,5 @@ async function whatsapp(m) {
     console.log('WhatsApp', r.status);
   } catch (e) { console.warn('WhatsApp błąd', e.message); }
 }
-if (!first) for (const m of msgs) {
-  await whatsapp(m);
-  try { await fetch(`https://ntfy.sh/${ntfyTopic}`, { method: 'POST', body: m.body, headers: { Title: ascii(m.title), Priority: String(m.prio), Tags: m.tags, Click: APP + '#wallet' } }); } catch {}
-}
+if (!first) for (const m of msgs) await whatsapp(m);
 fs.writeFileSync(new URL('state.json', root), JSON.stringify(state, null, 1));
