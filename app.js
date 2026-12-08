@@ -57,7 +57,7 @@ async function load() {
     analyzeAll(); st.loadedAt = Date.now();
     notify();
   } catch (e) {
-    $('#list').innerHTML = `<div class="empty">Nie udało się pobrać danych (${esc(e.message)}). Sprawdź internet i odśwież.</div>`;
+    $('#v-market').innerHTML = `<div class="empty">Nie udało się pobrać danych (${esc(e.message)}). Sprawdź internet i odśwież.</div>`;
   }
   btn.classList.remove('spin');
   route();
@@ -107,11 +107,12 @@ async function serverHello() {
 async function liveTick() {
   if (document.visibilityState !== 'visible' || !st.loadedAt || document.querySelector('dialog[open]')) return;
   try {
-    const syms = Object.keys(st.candles);
+    const syms = Object.keys(st.candles); st.flash = {};
     const r = await fetch(`${API}/ticker/price?symbols=${encodeURIComponent(JSON.stringify(syms.map(s => s + 'USDT')))}`);
     for (const { symbol, price } of await r.json()) {
       const d = st.candles[symbol.replace(/USDT$/, '')]; const last = d?.[d.length - 1]; if (!last) continue;
-      const v = +price;
+      const v = +price, sym = symbol.replace(/USDT$/, '');
+      if (v !== last[4]) st.flash[sym] = v - last[4];
       if (last[0] + 864e5 <= Date.now()) { d.push([last[0] + 864e5, v, v, v, v, 0]); continue; } // nowy dzień
       last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
     }
@@ -137,309 +138,363 @@ async function notify() {
   for (const [t, b] of msgs) { try { reg ? reg.showNotification(t, { body: b, icon: 'icon-192.png', tag: t }) : new Notification(t, { body: b }); } catch {} }
 }
 
-// ---------- widok: rynek ----------
+// ======================= WIDOKI =======================
+const LOGOS = new Set(['BTC','ETH','SOL','XRP','ADA','DOGE','AVAX','DOT','LINK','LTC','BCH','TRX','XLM','ATOM','NEAR','UNI','AAVE','SHIB','POL','ARB','OP','SUI','PEPE','HBAR','ETC','FIL','RENDER']);
+const logo = (s, lg) => `<span class="cl${lg ? ' lg' : ''}">${LOGOS.has(s) ? `<img src="img/coins/${esc(s)}.svg" alt="" loading="lazy">` : `<b>${esc(s.slice(0, 4))}</b>`}</span>`;
+const ic = (id, cls = '') => `<svg class="${cls}"><use href="#i-${id}"/></svg>`;
+const STATE_IC = { KUP: 'up', TRZYMAJ: 'up', BLISKO: 'alert', UWAGA: 'alert', SPRZEDAJ: 'down', CZEKAJ: 'pause', 'SŁABA': 'pause', 'RYNEK SPADA': 'pause', 'NIE KUPUJ': 'pause' };
+const tag = s => `<span class="tag t-${s.split(' ')[0]}">${s}</span>`;
+const zl = v => Math.round(v).toLocaleString('pl-PL') + ' zł';
+function spark(d, n = 30) {
+  if (!d || d.length < n) return '';
+  const c = d.slice(-n).map(x => x[4]), lo = Math.min(...c), hi = Math.max(...c), W = 100, H = 30;
+  const pts = c.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - 2 - (v - lo) / (hi - lo || 1) * (H - 4)).toFixed(1)}`).join(' ');
+  const col = c[n - 1] >= c[0] ? 'var(--buy)' : 'var(--sell)';
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+const flash = s => st.flash?.[s] ? (st.flash[s] > 0 ? ' flash-up' : ' flash-dn') : '';
+const TITLES = { market: 'Rynek', coin: 'Szczegóły', btc: 'Odwrócenie rynku', wallet: 'Portfel', info: 'Jak to działa' };
+
+// ---------- Rynek ----------
 const ORDER = { KUP: 0, BLISKO: 1, CZEKAJ: 2, 'SŁABA': 3, 'RYNEK SPADA': 4 };
-function renderRegime() {
-  const g = st.reg; if (!g) return;
-  const el = $('#regime');
-  const need = g.e200 / g.price - 1;
-  if (g.now) {
-    el.className = 'regime ok';
-    el.innerHTML = `<button class="linkbtn" data-v="btc">Szczegóły →</button><h3>Rynek rośnie. Sygnały KUP są aktywne.</h3><p>Bitcoin <span class="num">${pln(g.price)}</span> jest nad rosnącą średnią 200-dniową (<span class="num">${pln(g.e200)}</span>). W takich warunkach strategia zarabiała.</p>`;
-  } else {
-    el.className = 'regime bad';
-    const why = g.price < g.e200 ? `Bitcoin (<span class="num">${pln(g.price)}</span>) jest ${pct(1 - g.price / g.e200, false)} pod średnią 200-dniową (<span class="num">${pln(g.e200)}</span>). Żeby ją odzyskać, musi urosnąć o ${pct(need, false)}` : 'Bitcoin jest nad średnią 200-dniową, ale ona wciąż opada';
-    const prog = Math.max(0, Math.min(1, g.price / g.e200));
-    el.innerHTML = `<h3>Rynek w trendzie spadkowym. Nie kupuj.</h3><p>${why}. Sygnał KUP wróci, gdy BTC wróci nad tę średnią i ona zacznie rosnąć. Łapanie dołków w takim rynku testowałem: traciło.</p><div class="meter" title="Cena BTC względem średniej 200-dniowej"><i style="width:${(prog * 100).toFixed(0)}%"></i></div><button class="ghost wide" data-v="btc" style="margin-top:12px">Śledź odwrócenie na żywo →</button>`;
-  }
+function regimeHtml() {
+  const g = st.reg; if (!g) return '<div class="skel"></div>';
+  const prog = Math.max(0, Math.min(1, g.price / g.e200));
+  if (g.now) return `<div class="regime ok"><div class="rh"><div class="ri">${ic('up')}</div><div><h3>Rynek rośnie. Sygnały KUP są aktywne.</h3>
+    <p>Bitcoin (${pln(g.price)}) jest nad rosnącą średnią 200-dniową. W takich warunkach strategia zarabiała.</p></div></div>
+    <button class="btn ghost" data-v="btc">Szczegóły ${ic('chev')}</button></div>`;
+  const below = g.price < g.e200;
+  return `<div class="regime bad"><div class="rh"><div class="ri">${ic('bear')}</div><div><h3>Rynek w trendzie spadkowym. Nie kupuj.</h3>
+    <p>${below ? `Bitcoin jest ${pct(1 - g.price / g.e200, false)} poniżej średniej 200-dniowej.` : 'Bitcoin jest nad średnią 200-dniową, ale ona wciąż opada.'} Czekamy na odwrócenie trendu.</p></div></div>
+    <button class="btn ghost" data-v="btc">Śledź odwrócenie ${ic('chev')}</button>
+    <div class="mwrap"><div class="mlabel"><span>${(prog * 100).toFixed(0)}% drogi do średniej 200-dniowej</span><span class="num">${Math.round(g.e200).toLocaleString('pl-PL')} $</span></div><div class="meter"><i style="width:${(prog * 100).toFixed(1)}%"></i></div></div></div>`;
+}
+function marketRows() {
+  return Object.entries(st.res).filter(([s]) => coinList().some(c => c[0] === s))
+    .sort(([, a], [, b]) => (ORDER[a.state] - ORDER[b.state]) || (ORDER[a.state] < 3 ? a.dist - b.dist : b.score - a.score));
 }
 function renderMarket() {
-  renderRegime();
-  const rows = Object.entries(st.res).filter(([s]) => coinList().some(c => c[0] === s))
-    .filter(([, r]) => st.filter === 'all' || r.state === st.filter)
-    .sort(([, a], [, b]) => (ORDER[a.state] - ORDER[b.state]) || (ORDER[a.state] < 3 ? a.dist - b.dist : b.score - a.score));
+  const all = marketRows(), rows = all.filter(([, r]) => st.filter === 'all' || r.state === st.filter);
+  const cnt = k => all.filter(([, r]) => r.state === k).length;
   const held = new Set(st.pos.map(p => p.sym));
-  $('#list').innerHTML = rows.length ? rows.map(([s, r]) => `
-    <button class="coin" data-sym="${esc(s)}">
-      <span class="logo" style="color:${COLORS[s] || 'var(--ink)'}">${esc(s.slice(0, 4))}</span>
-      <span><span class="nm">${esc(nameOf(s))}${held.has(s) ? ' <span class="tag t-CZEKAJ">masz</span>' : ''}</span>
-        <span class="sub"><span class="num">${pln(r.price)}</span><span class="num ${cls(r.chg7)}">7d ${pct(r.chg7)}</span><span class="num ${cls(r.chg30)}">30d ${pct(r.chg30)}</span></span></span>
-      <span class="right"><span class="tag t-${r.state.split(' ')[0]}">${r.state}</span>
-        <span class="note num">${r.state === 'BLISKO' || r.state === 'CZEKAJ' ? 'do wybicia ' + pct(r.dist, false) : 'siła ' + r.score}</span></span>
-    </button>`).join('') : `<div class="empty">${st.filter === 'KUP' ? 'Dziś nie ma żadnego sygnału KUP. To normalne: strategia kupuje rzadko i tylko w mocnym trendzie.' : 'Brak monet w tej grupie.'}</div>`;
-  $('#updated').textContent = st.loadedAt ? `Dane z Binance, kurs USD/PLN ${st.rate.toFixed(3)}. Odświeżono ${new Date(st.loadedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}. ` : '';
+  const info = r => r.state === 'BLISKO' || r.state === 'CZEKAJ' ? 'do wybicia ' + pct(r.dist, false) : 'siła ' + r.score;
+  const empty = `<div class="empty">${!st.loadedAt ? 'Pobieram wykresy…' : st.filter === 'KUP' ? 'Teraz nie ma żadnego sygnału KUP. To normalne: strategia kupuje rzadko i tylko w mocnym trendzie.' : 'Brak monet w tej grupie.'}</div>`;
+  const mobile = rows.map(([s, r]) => `<button class="row-coin" data-sym="${esc(s)}">${logo(s)}
+      <span><span class="nm">${esc(s)}${held.has(s) ? '<span class="held">masz</span>' : ''}</span>
+      <span class="meta"><span class="px num${flash(s)}">${pln(r.price)}</span><span class="num ${cls(r.chg7)}">7d ${pct(r.chg7)}</span><span class="num m30 ${cls(r.chg30)}">30d ${pct(r.chg30)}</span></span></span>
+      <span class="right">${tag(r.state)}<small class="num">${info(r)}</small></span></button>`).join('');
+  const table = `<table class="tbl"><thead><tr><th>#</th><th class="l">Moneta</th><th>Cena</th><th>7 dni</th><th class="c-30">30 dni</th><th>30 dni wykres</th><th>Sygnał</th><th>Siła</th><th class="c-dist">Do wybicia</th></tr></thead><tbody>
+    ${rows.map(([s, r], i) => `<tr class="r" data-sym="${esc(s)}"><td>${i + 1}</td>
+      <td class="l"><div class="mc">${logo(s)}<div><b>${esc(s)}${held.has(s) ? '<span class="held">masz</span>' : ''}</b><small>${esc(nameOf(s))}</small></div></div></td>
+      <td class="num${flash(s)}"><b>${pln(r.price)}</b></td><td class="num ${cls(r.chg7)}">${pct(r.chg7)}</td><td class="num c-30 ${cls(r.chg30)}">${pct(r.chg30)}</td>
+      <td>${spark(st.candles[s])}</td><td>${tag(r.state)}</td><td class="num">${r.score}</td><td class="num mute c-dist">${r.dist > 0 && r.regOk ? pct(r.dist, false) : '–'}</td></tr>`).join('')}
+    </tbody></table>`;
+  const tot = all.length || 1, seg = [['KUP', cnt('KUP'), 'var(--buy)'], ['Blisko', cnt('BLISKO'), 'var(--warn)'], ['Czekaj', cnt('CZEKAJ'), '#5b6270'], ['Słabe / spadek', cnt('SŁABA') + cnt('RYNEK SPADA'), '#2c3038']];
+  let acc = 0; const C = 2 * Math.PI * 46;
+  const donut = `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="46" fill="none" stroke="#1d2027" stroke-width="14"/>${seg.map(([, n, col]) => { const l = n / tot * C; const o = `<circle cx="60" cy="60" r="46" fill="none" stroke="${col}" stroke-width="14" stroke-dasharray="${l} ${C - l}" stroke-dashoffset="${-acc}" transform="rotate(-90 60 60)"/>`; acc += l; return o; }).join('')}
+    <text x="60" y="56" text-anchor="middle" fill="var(--mute)" font-size="11" font-weight="600">KUP</text><text x="60" y="78" text-anchor="middle" fill="var(--ink)" font-size="24" font-weight="800">${cnt('KUP')}</text></svg>`;
+  const btc = st.res.BTC;
+  $('#v-market').innerHTML = `<div class="grid-m"><div>
+      ${regimeHtml()}
+      <div class="filters">${[['all', `Wszystkie (${all.length})`], ['KUP', `Kup (${cnt('KUP')})`], ['BLISKO', `Blisko (${cnt('BLISKO')})`]].map(([f, l]) => `<button class="chip ${st.filter === f ? 'on' : ''}" data-f="${f}">${l}</button>`).join('')}</div>
+      ${rows.length ? `<div class="list">${mobile}</div><div class="card tblwrap">${table}</div>` : empty}
+      <p class="upd">${st.loadedAt ? `Dane: Binance · kurs USD/PLN ${st.rate.toFixed(3)} · odświeżono ${new Date(st.loadedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}` : ''}</p>
+    </div>
+    <aside class="aside">
+      <div class="card"><h3>Przegląd rynku</h3><div class="donut">${donut}<div class="legend2">${seg.map(([l, n, col]) => `<span><i style="background:${col}"></i>${l}<b class="num" style="margin-left:auto">${n}</b></span>`).join('')}</div></div></div>
+      ${btc ? `<button class="card" data-v="btc" style="text-align:left;width:100%;cursor:pointer"><h3>Bitcoin</h3><div class="mini">${logo('BTC')}<div><div class="px num">${pln(btc.price)}</div><span class="num ${cls(btc.chg7)}">7 dni ${pct(btc.chg7)}</span></div><span style="margin-left:auto;width:110px">${spark(st.candles.BTC, 60)}</span></div></button>` : ''}
+      <div class="card"><h3>Twoje pozycje</h3><p class="sub" style="margin:0">${st.pos.length ? `${st.pos.length} z 6 · ` : 'Brak · '}<a href="#wallet">otwórz portfel</a></p></div>
+    </aside></div>`;
 }
 
-// ---------- widok: moneta ----------
+// ---------- Moneta ----------
 function verdictHtml(s, r, p) {
   const cs = st.stats?.coins?.[s], pool = st.stats?.pool;
   const hold = cs?.medDaysWin || pool?.medDaysWin || 30;
   if (p) {
-    const x = r.pos;
+    const x = r.pos, label = x.phase === 'noc' ? 'NOC' : x.state;
     const txt = x.phase === 'noc' ? 'Dzień zamknął się pod stopem. Nic nie rób w nocy – o 9:00 dostaniesz jasną decyzję: sprzedać czy trzymać.'
-      : { SPRZEDAJ: 'Sprzedaj teraz.', UWAGA: 'Trzymaj, ale uważaj.', TRZYMAJ: 'Trzymaj. Trend trwa.' }[x.state];
-    return `<div class="verdict v-${x.state}"><div class="big">${x.state}</div><p>${txt}</p>
+      : { SPRZEDAJ: 'Sprzedaj teraz.', UWAGA: 'Trzymaj, ale uważaj.', TRZYMAJ: 'Trend trwa. Trzymaj pozycję.' }[x.state];
+    return `<div class="verdict v-${x.state}"><div class="vh"><div class="vi">${ic(x.phase === 'noc' ? 'moon' : STATE_IC[x.state])}</div><div class="big">${label === 'NOC' ? 'Decyzja o 9:00' : label}</div></div><p>${txt}</p>
       ${x.reasons.length ? `<ul>${x.reasons.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
-      ${x.notes?.length ? `<p class="note">Informacyjnie: ${x.notes.map(esc).join('; ')}.</p>` : ''}
-      <div class="plan">
-        <div><b class="num ${cls(x.pl)}">${pct(x.pl)}</b><span>wynik po opłatach</span></div>
-        <div><b class="num">${pln(x.stop)}</b><span>sprzedaj, jeśli dzień zamknie się poniżej</span></div>
+      <div class="tiles">
+        <div><b class="num ${cls(x.pl)}">${pct(x.pl)}</b><span>wynik po opłatach${p.amountPln ? ` (${zl(p.amountPln * x.pl)})` : ''}</span></div>
+        <div><b class="num">${pln(x.stop)}</b><span>stop – sprzedaj, jeśli dzień zamknie się poniżej</span></div>
         <div><b class="num">${pln(x.peak)}</b><span>najwyżej od zakupu</span></div>
-        <div><b class="num">${days(x.days)}</b><span>trzymasz (typowo zyskowne ~${weeks(hold)})</span></div>
-      </div></div>`;
+        <div><b class="num">${days(x.days)}</b><span>w pozycji (zyskowne zwykle ~${weeks(hold)})</span></div>
+      </div>${x.notes?.length ? `<p class="vnote">Informacyjnie: ${x.notes.map(esc).join('; ')}.</p>` : ''}</div>`;
   }
   const P = {
-    KUP: ['KUP', `${r.liveKup ? 'Cena właśnie przebiła najwyższy poziom z 50 dni' : 'Dzień zamknął się na najwyższym poziomie od 50 dni'}, a cały rynek rośnie. Kupuj. Taki sam sygnał w przeszłości: ${pool ? pct(pool.win, false) : '~35%'} transakcji kończyło się zyskiem, ale zyski były średnio ${pool ? (pool.avgWin / -pool.avgLoss).toFixed(1) : '3'}× większe niż straty.`],
-    BLISKO: ['BLISKO', `Sygnał KUP pojawi się, gdy dzień zamknie się powyżej <b class="num">${pln(r.trigger)}</b>. Brakuje ${pct(r.dist, false)}.Gdy cena go przebije, od razu dostaniesz KUP na WhatsAppie.`],
-    CZEKAJ: ['CZEKAJ', `Trend jest w porządku, ale brakuje wybicia. Kupuj dopiero po zamknięciu dnia powyżej <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}).`],
-    'SŁABA': ['NIE KUPUJ', `Cena jest pod średnią 200-dniową (<span class="num">${pln(r.e200)}</span>), czyli trend tej monety jest spadkowy.`],
-    'RYNEK SPADA': ['NIE KUPUJ', 'Bitcoin jest w trendzie spadkowym, a wtedy prawie wszystkie altcoiny spadają razem z nim. Poczekaj na zielony baner na ekranie Rynek.'],
+    KUP: ['KUP', `${r.liveKup ? 'Cena właśnie przebiła najwyższy poziom z 50 dni' : 'Dzień zamknął się na najwyższym poziomie od 50 dni'}, a cały rynek rośnie. ${pool ? `W przeszłości ${pct(pool.win, false)} takich sygnałów kończyło się zyskiem, a zyski były średnio ${(pool.avgWin / -pool.avgLoss).toFixed(1)}× większe niż straty.` : ''}`],
+    BLISKO: ['BLISKO', `KUP pojawi się, gdy cena przebije <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}). Wtedy od razu dostaniesz wiadomość na WhatsAppie.`],
+    CZEKAJ: ['CZEKAJ', `Trend jest w porządku, ale brakuje wybicia. KUP pojawi się powyżej <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}).`],
+    'SŁABA': ['NIE KUPUJ', `Cena jest pod średnią 200-dniową (${pln(r.e200)}), więc trend tej monety jest spadkowy.`],
+    'RYNEK SPADA': ['NIE KUPUJ', 'Bitcoin jest w trendzie spadkowym, a wtedy prawie wszystkie kryptowaluty spadają razem z nim. Poczekaj na zielony baner na ekranie Rynek.'],
   }[r.state];
-  return `<div class="verdict v-${r.state === 'KUP' ? 'KUP' : r.state === 'BLISKO' ? 'BLISKO' : 'x'}"><div class="big">${P[0]}</div><p>${P[1]}</p>
+  const vcls = r.state === 'KUP' ? 'KUP' : r.state === 'BLISKO' ? 'BLISKO' : 'x';
+  const sizing = st.set.capital ? (() => { const stopD = 1 - r.stopIfBuy / r.closePrice, amt = Math.min(st.set.capital * 0.02 / stopD, st.set.capital / 4);
+    return `<div class="wide"><b class="num gold">${zl(amt)}</b><span>ile kupić – na stopie stracisz najwyżej ${zl(amt * stopD)} (2% kapitału)</span></div>`; })()
+    : `<div class="wide"><b>Ile kupić?</b><span>wpisz swój kapitał w „Jak to działa” → Ustawienia</span></div>`;
+  return `<div class="verdict v-${vcls}"><div class="vh"><div class="vi">${ic(STATE_IC[P[0]] || 'pause')}</div><div class="big">${P[0]}</div></div><p>${P[1]}</p>
     ${r.why.length ? `<ul>${r.why.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
-    ${r.state === 'KUP' || r.state === 'BLISKO' ? `<div class="plan">
-      <div><b class="num">${pln(r.stopIfBuy)}</b><span>stop startowy, jeśli kupisz teraz (${pct(r.stopIfBuy / r.closePrice - 1)})</span></div>
-      <div><b class="num">~${weeks(hold)}</b><span>typowy czas zyskownej transakcji${cs ? ' na tej monecie' : ''}</span></div>
-      <div><b class="num up">${pct(cs?.avgWin ?? pool?.avgWin ?? .5)}</b><span>średni zysk zyskownych</span></div>
+    ${r.state === 'KUP' || r.state === 'BLISKO' ? `<div class="tiles">
+      <div><b class="num">${pln(r.stopIfBuy)}</b><span>stop startowy (${pct(r.stopIfBuy / r.closePrice - 1)})</span></div>
+      <div><b class="num">~${weeks(hold)}</b><span>typowy czas zyskownej transakcji</span></div>
+      <div><b class="num up">${pct(cs?.avgWin ?? pool?.avgWin ?? .5)}</b><span>średni zysk udanych</span></div>
       <div><b class="num dn">${pct(cs?.avgLoss ?? pool?.avgLoss ?? -.14)}</b><span>średnia strata nieudanych</span></div>
-      ${st.set.capital ? (() => { const stopD = 1 - r.stopIfBuy / r.closePrice, amt = Math.min(st.set.capital * 0.02 / stopD, st.set.capital / 4); return `<div><b class="num">${Math.round(amt).toLocaleString('pl-PL')} zł</b><span>ile kupić: przy stopie stracisz najwyżej ${Math.round(amt * stopD).toLocaleString('pl-PL')} zł (2% kapitału)</span></div>`; })() : '<div><b>Ile kupić?</b><span>wpisz swój kapitał w „Jak to działa” → Ustawienia</span></div>'}
-    </div><p class="note">Nie ma stałej daty sprzedaży: stop idzie w górę za ceną, a aplikacja powie SPRZEDAJ, gdy trend się skończy. Zaznacz zakup, a będę pilnował pozycji.</p>` : ''}
-  </div>`;
+      ${sizing}</div>` : ''}</div>`;
 }
 function renderCoin(s) {
   const r = st.res[s] || (st.candles[s] && E.analyze(st.candles[s], st.reg, null, opt()));
   const v = $('#v-coin');
-  if (!r) { v.innerHTML = `<button class="back" data-back>← Rynek</button><div class="loading">Ładuję ${esc(s)}…</div>`; return; }
-  const p = st.pos.find(x => x.sym === s);
-  const pr = p ? posRes(p) : r;
-  const cs = st.stats?.coins?.[s];
-  v.innerHTML = `<button class="back" data-back>← Rynek</button>
-    <div class="hero"><div><h1>${esc(nameOf(s))}</h1><span class="note">${esc(s)} · siła trendu ${r.score}/100</span></div>
-      <div style="text-align:right"><div class="price num">${pln(r.price)}</div><span class="num ${cls(r.chg7)}">7 dni ${pct(r.chg7)}</span></div></div>
-    ${verdictHtml(s, pr, p)}
-    ${p ? `<div class="btnrow"><button class="ghost" data-sell="${esc(p.id)}">Sprzedałem</button></div>` : `<button class="${r.state === 'KUP' ? 'primary' : 'ghost'} wide" data-buy="${esc(s)}">Kupiłem ${esc(s)}</button>`}
-    <div class="fig"><canvas id="chart"></canvas></div>
-    <div class="legend"><span><i style="background:var(--blue)"></i>średnia 50 dni</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span><i style="background:var(--buy)"></i>szczyt 50 dni (poziom KUP)</span>${p ? '<span><i style="background:var(--sell)"></i>stop</span>' : ''}</div>
-    <div class="ranges">${[90, 180, 365, 900].map(n => `<button class="chip ${st.range === n ? 'on' : ''}" data-range="${n}">${n < 365 ? n + ' dni' : n === 365 ? '1 rok' : 'wszystko'}</button>`).join('')}</div>
-    ${cs ? `<div class="card"><h3>Wehikuł czasu: ta strategia na ${esc(s)} od ${new Date(cs.since).getFullYear()}</h3>
-      <p>Każdy sygnał KUP i każde SPRZEDAJ z przeszłości, z opłatą ${st.set.feePct}% przy kupnie i przy sprzedaży (${st.set.platform === 'x' ? 'Revolut X' : 'zwykły Revolut'}).</p>
-      <div class="stats">
-        <div><b class="num">${cs.n}</b><span>transakcji</span></div>
-        <div><b class="num">${pct(cs.win, false)}</b><span>zyskownych</span></div>
-        <div><b class="num ${cls(cs.avg)}">${pct(cs.avg)}</b><span>średnio na transakcję</span></div>
-        <div><b class="num ${cls(cs.total)}">${pct(cs.total)}</b><span>strategia łącznie</span></div>
-        <div><b class="num ${cls(cs.bh)}">${pct(cs.bh)}</b><span>kup i trzymaj</span></div>
-        <div><b class="num dn">${pct(cs.maxDD)}</b><span>najgorszy spadek kapitału (trzymanie: ${pct(cs.bhDD)})</span></div>
-      </div>
-      <table class="trades"><thead><tr><th>Zakup</th><th>Sprzedaż</th><th>Dni</th><th>Wynik</th></tr></thead><tbody>
-      ${cs.trades.slice().reverse().map(t => `<tr><td>${dateStr(t.in)}</td><td>${t.open ? 'otwarta' : dateStr(t.out)}</td><td class="num">${t.days}</td><td class="num ${cls(t.ret)}">${pct(t.ret)}</td></tr>`).join('')}
-      </tbody></table></div>` : ''}`;
+  if (!r) { v.innerHTML = `<button class="back" data-back>${ic('back')}Wróć</button><div class="skel"></div>`; return; }
+  const p = st.pos.find(x => x.sym === s), pr = p ? posRes(p) : r, cs = st.stats?.coins?.[s];
+  v.innerHTML = `<button class="back" data-back>${ic('back')}Wróć</button>
+    <div class="hero">${logo(s, 1)}<div><h1>${esc(nameOf(s))}<small>${esc(s)}</small></h1><span class="sub">Siła trendu ${r.score}/100</span></div>
+      <div class="hp"><div class="price num${flash(s)}">${pln(r.price)}</div><span class="num ${cls(r.chg7)}">${pct(r.chg7)} (7 dni)</span></div></div>
+    <div class="grid-c"><div class="col">
+      ${verdictHtml(s, pr, p)}
+      ${p ? `<button class="btn ${pr.pos.state === 'SPRZEDAJ' ? 'gold' : 'ghost'} wide" data-sell="${esc(p.id)}">Sprzedałem ${esc(s)}</button>` : `<button class="btn ${r.state === 'KUP' ? 'gold' : 'ghost'} wide" data-buy="${esc(s)}">Kupiłem ${esc(s)}</button>`}
+      <div class="card chartcard"><div class="ch"><div class="chips">${[90, 180, 365, 900].map(n => `<button class="chip ${st.range === n ? 'on' : ''}" data-range="${n}">${n < 365 ? n + ' dni' : n === 365 ? '1 rok' : 'Wszystko'}</button>`).join('')}</div></div>
+        <div class="fig" id="fig"><canvas id="chart"></canvas><div class="tip" id="tip"></div></div>
+        <div class="legend"><span><i style="background:var(--blue)"></i>średnia 50 dni</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span style="color:var(--buy)"><i class="d"></i>poziom KUP</span>${p ? '<span style="color:var(--sell)"><i class="d"></i>stop</span>' : ''}<span>▲ ▼ dawne kupna i sprzedaże</span></div></div>
+    </div><div class="col">
+      ${cs ? `<div class="card"><h3>Wehikuł czasu – strategia na ${esc(s)} od ${new Date(cs.since).getFullYear()}</h3>
+        <p class="sub" style="margin:-4px 0 10px">Każdy dawny KUP i SPRZEDAJ, z opłatą ${String(st.set.feePct).replace('.', ',')}% (${st.set.platform === 'x' ? 'Revolut X' : 'zwykły Revolut'}).</p>
+        <div class="stats"><div><b class="num">${cs.n}</b><span>transakcji</span></div><div><b class="num">${pct(cs.win, false)}</b><span>zyskownych</span></div><div><b class="num ${cls(cs.avg)}">${pct(cs.avg)}</b><span>średnio na transakcję</span></div>
+          <div><b class="num ${cls(cs.total)}">${pct(cs.total)}</b><span>strategia łącznie</span></div><div><b class="num ${cls(cs.bh)}">${pct(cs.bh)}</b><span>kup i trzymaj</span></div><div><b class="num dn">${pct(cs.maxDD)}</b><span>najgorszy spadek</span></div></div></div>
+      <div class="card"><h3>Ostatnie transakcje strategii</h3><table class="trades"><thead><tr><th>Kupno</th><th>Sprzedaż</th><th>Dni</th><th>Wynik</th></tr></thead><tbody>
+        ${cs.trades.slice().reverse().map(t => `<tr><td>${dateStr(t.in)}</td><td>${t.open ? 'otwarta' : dateStr(t.out)}</td><td class="num">${t.days}</td><td class="num ${cls(t.ret)}">${pct(t.ret)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </div></div>`;
   drawChart(s, p ? pr : null, p);
 }
 
-// ---------- wykres ----------
+// ---------- wykres świecowy z dotykiem ----------
 let ro;
 function drawChart(s, pr, p) {
-  const cv = $('#chart'); if (!cv) return;
+  const cv = $('#chart'), fig = $('#fig'), tip = $('#tip'); if (!cv) return;
+  let geo = null, hover = null;
   const draw = () => {
     const d = st.candles[s]; if (!d) return;
     const S = E.prepare(d), n = d.length, N = Math.min(st.range, n), from = n - N;
     const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
     cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
-    const hi50 = i => Math.max(...S.c.slice(Math.max(0, i - 50), i));
+    const hi50 = i => Math.max(...S.c.slice(Math.max(0, i - 49), i));
     let lo = Infinity, hi = -Infinity;
     for (let i = from; i < n; i++) { lo = Math.min(lo, S.l[i]); hi = Math.max(hi, S.h[i]); }
-    const pad = { l: 8, r: 64, t: 12, b: 22 };
+    if (p && pr?.pos) { lo = Math.min(lo, pr.pos.stop); }
+    const pad = { l: 6, r: W < 500 ? 58 : 76, t: 12, b: 24 };
     const x = i => pad.l + (i - from + .5) * (W - pad.l - pad.r) / N;
-    const logS = hi / lo > 3; const tf = v => logS ? Math.log(v) : v;
+    const logS = hi / lo > 3, tf = v => logS ? Math.log(v) : v;
     const y = v => pad.t + (tf(hi) - tf(v)) / (tf(hi) - tf(lo)) * (H - pad.t - pad.b);
-    g.font = '11px JetBrains Mono, monospace'; g.fillStyle = '#8b94a3'; g.strokeStyle = '#262c36'; g.lineWidth = 1;
-    for (let k = 0; k <= 4; k++) { const v = logS ? Math.exp(tf(lo) + (tf(hi) - tf(lo)) * k / 4) : lo + (hi - lo) * k / 4; const yy = y(v);
-      g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.fillText(pln(v).replace('\u00a0zł', ''), W - pad.r + 6, yy + 4); }
-    const months = new Set(); for (let i = from; i < n; i++) { const dt = new Date(S.t[i]); const k = dt.getUTCFullYear() * 12 + dt.getUTCMonth();
-      if (!months.has(k)) { months.add(k); if (months.size > 1 && (N < 400 || dt.getUTCMonth() % 3 === 0)) g.fillText(dt.toLocaleDateString('pl-PL', { month: 'short' }) + (dt.getUTCMonth() === 0 ? ' ' + String(dt.getUTCFullYear()).slice(2) : ''), x(i), H - 6); } }
-    const bw = Math.max(1, (W - pad.l - pad.r) / N * .7);
+    geo = { S, from, n, N, x, y, pad, W, H };
+    g.font = '500 11px Inter, sans-serif'; g.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) { const v = logS ? Math.exp(tf(lo) + (tf(hi) - tf(lo)) * k / 4) : lo + (hi - lo) * k / 4; const yy = Math.round(y(v)) + .5;
+      g.strokeStyle = 'rgba(255,255,255,.06)'; g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.fillStyle = '#8a919c'; g.fillText(pln(v).replace(' zł', ''), W - pad.r + 8, yy + 4); }
+    const months = new Set(); g.fillStyle = '#8a919c';
+    for (let i = from; i < n; i++) { const dt = new Date(S.t[i]); const k = dt.getUTCFullYear() * 12 + dt.getUTCMonth();
+      if (!months.has(k)) { months.add(k); if (months.size > 1 && (N < 400 || dt.getUTCMonth() % 3 === 0)) g.fillText(dt.toLocaleDateString('pl-PL', { month: 'short' }) + (dt.getUTCMonth() === 0 ? ' ' + String(dt.getUTCFullYear()).slice(2) : ''), x(i) - 8, H - 6); } }
+    const bw = Math.max(1, (W - pad.l - pad.r) / N * .62);
     for (let i = from; i < n; i++) {
-      const up = S.c[i] >= S.o[i]; g.strokeStyle = g.fillStyle = up ? '#2ee68a' : '#ff5466';
+      const up = S.c[i] >= S.o[i]; g.strokeStyle = g.fillStyle = up ? '#22d47b' : '#ff4d5e';
       g.beginPath(); g.moveTo(x(i), y(S.h[i])); g.lineTo(x(i), y(S.l[i])); g.stroke();
       const a = y(Math.max(S.o[i], S.c[i])), b = y(Math.min(S.o[i], S.c[i])); g.fillRect(x(i) - bw / 2, a, bw, Math.max(1, b - a));
     }
-    const line = (arr, col, dash = []) => { g.strokeStyle = col; g.lineWidth = 2; g.setLineDash(dash); g.beginPath(); let st0 = false;
-      for (let i = from; i < n; i++) { const v = arr(i); if (!isFinite(v)) continue; st0 ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)); st0 = true; } g.stroke(); g.setLineDash([]); };
-    line(i => S.e50[i], '#6aa8ff'); line(i => S.e200[i], '#ffc043'); line(i => i > 50 ? hi50(i) : NaN, 'rgba(46,230,138,.7)', [5, 4]);
-    if (p && pr?.pos) { const yy = y(pr.pos.stop); g.strokeStyle = '#ff5466'; g.setLineDash([6, 4]); g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.setLineDash([]);
-      const bi = S.t.findIndex(t => t + 864e5 > p.date); if (bi >= from) { g.fillStyle = '#eef1f5'; g.beginPath(); g.arc(x(bi), y(p.priceUsd), 5, 0, 7); g.fill(); } }
-    // znaczniki historycznych transakcji
+    const line = (f, col, w = 1.8, dash = []) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); let on = false;
+      for (let i = from; i < n; i++) { const v = f(i); if (!isFinite(v)) continue; on ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)); on = true; } g.stroke(); g.setLineDash([]); };
+    line(i => S.e50[i], '#5aa2ff'); line(i => S.e200[i], '#f5b83d'); line(i => i > 50 ? hi50(i) : NaN, 'rgba(34,212,123,.75)', 1.5, [5, 4]);
+    const label = (v, col, txt) => { const yy = y(v); g.fillStyle = col; const w = g.measureText(txt).width + 10; g.fillRect(W - pad.r + 2, yy - 9, Math.min(w, pad.r - 2), 18); g.fillStyle = '#07080a'; g.font = '700 10.5px Inter'; g.fillText(txt, W - pad.r + 6, yy + 4); g.font = '500 11px Inter, sans-serif'; };
+    if (p && pr?.pos) { const yy = y(pr.pos.stop); g.strokeStyle = '#ff4d5e'; g.lineWidth = 1.5; g.setLineDash([6, 4]); g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.setLineDash([]);
+      label(pr.pos.stop, '#ff4d5e', 'STOP');
+      const bi = S.t.findIndex(t => t + 864e5 > p.date); if (bi >= from) { g.fillStyle = '#f3f4f6'; g.beginPath(); g.arc(x(bi), y(p.priceUsd), 5, 0, 7); g.fill(); } }
     const cs = st.stats?.coins?.[s];
-    cs?.trades.forEach(t => { const bi = S.t.indexOf(t.in); if (bi >= from) { g.fillStyle = '#2ee68a'; g.beginPath(); g.moveTo(x(bi), y(S.l[bi]) + 6); g.lineTo(x(bi) - 5, y(S.l[bi]) + 14); g.lineTo(x(bi) + 5, y(S.l[bi]) + 14); g.fill(); }
-      const so = t.out && S.t.indexOf(t.out); if (so >= from) { g.fillStyle = '#ff5466'; g.beginPath(); g.moveTo(x(so), y(S.h[so]) - 6); g.lineTo(x(so) - 5, y(S.h[so]) - 14); g.lineTo(x(so) + 5, y(S.h[so]) - 14); g.fill(); } });
+    cs?.trades.forEach(t => { const bi = S.t.indexOf(t.in); if (bi >= from) { g.fillStyle = '#22d47b'; g.beginPath(); g.moveTo(x(bi), y(S.l[bi]) + 6); g.lineTo(x(bi) - 5, y(S.l[bi]) + 14); g.lineTo(x(bi) + 5, y(S.l[bi]) + 14); g.fill(); }
+      const so = t.out && S.t.indexOf(t.out); if (so >= from) { g.fillStyle = '#ff4d5e'; g.beginPath(); g.moveTo(x(so), y(S.h[so]) - 6); g.lineTo(x(so) - 5, y(S.h[so]) - 14); g.lineTo(x(so) + 5, y(S.h[so]) - 14); g.fill(); } });
+    // ostatnia cena
+    const lp = S.c[n - 1]; g.strokeStyle = 'rgba(232,191,92,.6)'; g.lineWidth = 1; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(pad.l, y(lp)); g.lineTo(W - pad.r, y(lp)); g.stroke(); g.setLineDash([]);
+    label(lp, '#e8bf5c', pln(lp).replace(' zł', ''));
+    if (hover != null && hover >= from && hover < n) { const xx = x(hover); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1; g.beginPath(); g.moveTo(xx, pad.t); g.lineTo(xx, H - pad.b); g.stroke();
+      tip.style.opacity = 1; tip.style.left = Math.max(60, Math.min(W - 60, xx)) + 'px'; tip.style.top = Math.max(50, y(S.h[hover])) + 'px';
+      tip.innerHTML = `<b class="num">${pln(S.c[hover])}</b>${new Date(S.t[hover]).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric' })} · <span class="${cls(S.c[hover] - S.o[hover])}">${pct(S.c[hover] / S.o[hover] - 1)}</span>`; }
+    else tip.style.opacity = 0;
   };
+  const move = e => { if (!geo) return; const r = cv.getBoundingClientRect(); const px = e.clientX - r.left;
+    hover = Math.round(geo.from + (px - geo.pad.l) / ((geo.W - geo.pad.l - geo.pad.r) / geo.N) - .5); draw(); };
+  fig.onpointermove = move; fig.onpointerdown = move; fig.onpointerleave = () => { hover = null; draw(); };
   ro?.disconnect(); ro = new ResizeObserver(draw); ro.observe(cv);
 }
 
-// ---------- widok: odwrócenie rynku (BTC na żywo) ----------
+// ---------- Odwrócenie rynku ----------
 let roB;
 function btcModel() {
   const d = st.candles.BTC; if (!d) return null;
   const S = E.prepare(d), n = d.length, i = n - 1, price = d[i][4];
-  const e200 = S.e200[i], e200prev = S.e200[i - 20], rising = e200 > e200prev;
-  const pace = (S.c[i] / S.c[i - 28]) ** (7 / 28) - 1; // tempo ostatnich 4 tygodni, na tydzień
-  // symulacja: cena rośnie w stałym tempie g/tydzień, kiedy oba warunki będą spełnione
+  const e200 = S.e200[i], rising = e200 > S.e200[i - 20];
+  const pace = (S.c[i] / S.c[i - 28]) ** (7 / 28) - 1;
   const sim = g => { const e = S.e200.slice(0, n), c = S.c.slice(0, n); const path = [];
     for (let k = 1; k <= 730; k++) { const p = c[c.length - 1] * (1 + g) ** (1 / 7); const ne = e[e.length - 1] + (p - e[e.length - 1]) * 2 / 201;
       c.push(p); e.push(ne); path.push([d[i][0] + k * 864e5, p, ne]);
       if (p > ne && ne > e[e.length - 21]) return { days: k, price: p, path }; }
     return { days: null, path }; };
-  const scen = [[0.02, '2% tygodniowo'], [0.01, '1% tygodniowo'], [0.005, '0,5% tygodniowo']].map(([g, l]) => ({ g, l, ...sim(g) }));
+  const scen = [[0.02, '2% / tydzień'], [0.01, '1% / tydzień'], [0.005, '0,5% / tydzień']].map(([g, l]) => ({ g, l, ...sim(g) }));
   const paceSim = pace > 0.001 ? sim(pace) : null;
-  // poprzednie okresy spadków (do tabeli)
   const on = S.t.map((t, k) => k > 220 && S.c[k] > S.e200[k] && S.e200[k] > S.e200[k - 20]);
   let since = null; for (let k = i; k > 220; k--) { if (on[k]) break; since = k; }
   return { S, n, i, price, e200, rising, pace, scen, paceSim, on, since, gap: e200 / price - 1, slope: (e200 / S.e200[i - 7] - 1) };
 }
 function renderBtc() {
   const v = $('#v-btc'); const M = btcModel();
-  if (!M) { v.innerHTML = '<div class="loading">Ładuję Bitcoina…</div>'; return; }
-  const ok1 = M.price > M.e200, ok2 = M.rising, now = ok1 && ok2;
-  const sinceDays = M.since ? M.i - M.since : 0;
-  const dfmt = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' });
-  v.innerHTML = `<button class="back" data-back>← Rynek</button>
-    <div class="hero"><div><h1>Odwrócenie rynku</h1><span class="note">Bitcoin na żywo · odświeżanie co 30 s</span></div>
-      <div style="text-align:right"><div class="price num">${pln(M.price)}</div><span class="num">${Math.round(M.price).toLocaleString('pl-PL')} $</span></div></div>
-    <div class="verdict v-${now ? 'KUP' : 'x'}"><div class="big">${now ? 'Rynek rośnie' : 'Jeszcze nie'}</div>
-      <p>${now ? 'Oba warunki są spełnione, sygnały KUP są aktywne.' : `Trend spadkowy trwa od ${sinceDays} dni. KUP wróci, gdy spełnią się oba warunki:`}</p>
-      <ul class="checks"><li class="${ok1 ? 'yes' : 'no'}">${ok1 ? '✓' : '✗'} Bitcoin nad średnią 200-dniową (<span class="num">${Math.round(M.e200).toLocaleString('pl-PL')} $</span>)${ok1 ? '' : `: brakuje <b class="num">${pct(M.gap, false)}</b>`}</li>
-        <li class="${ok2 ? 'yes' : 'no'}">${ok2 ? '✓' : '✗'} Średnia 200-dniowa rośnie${ok2 ? '' : ` (teraz spada o ${pct(-M.slope, false)} tygodniowo)`}</li></ul>
-      <div class="meter big2"><i style="width:${Math.min(100, M.price / M.e200 * 100).toFixed(1)}%"></i><span>${(M.price / M.e200 * 100).toFixed(0)}% drogi do średniej</span></div></div>
-    <div class="fig"><canvas id="btcChart"></canvas></div>
-    <div class="legend"><span><i style="background:var(--ink)"></i>BTC</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span><i style="background:var(--buy)"></i>scenariusze wzrostu</span></div>
-    ${now ? '' : `<div class="card"><h3>Kiedy może wrócić KUP?</h3><p>Jeśli Bitcoin będzie rósł w stałym tempie:</p>
-      <table class="trades"><thead><tr><th>Tempo</th><th>Za ile</th><th>Kiedy</th><th>Cena BTC</th></tr></thead><tbody>
-      ${M.scen.map(x => `<tr><td>${x.l}</td><td class="num">${x.days ? weeks(x.days) : '> 2 lata'}</td><td>${x.days ? dfmt(x.path[x.days - 1][0]) : '–'}</td><td class="num">${x.days ? Math.round(x.price / 1000) + ' tys. $' : '–'}</td></tr>`).join('')}
-      </tbody></table>
-      <p class="note">Tempo z ostatnich 4 tygodni: <b class="num ${cls(M.pace)}">${pct(M.pace)}</b> tygodniowo${M.paceSim?.days ? `. Gdyby się utrzymało, KUP wróciłby za około <b>${weeks(M.paceSim.days)}</b> (${dfmt(M.paceSim.path[M.paceSim.days - 1][0])})` : '. W tym tempie KUP nie wróci'}.</p>
-      <p class="note">Historycznie zwykłe korekty kończyły się po 1–3 miesiącach, a prawdziwe bessy (2018, 2022, 2025–26) trwały 10–14 miesięcy. Gdy warunki się spełnią, dostaniesz wiadomość na WhatsAppie.</p></div>`}`;
+  if (!M) { v.innerHTML = '<div class="skel"></div>'; return; }
+  const ok1 = M.price > M.e200, ok2 = M.rising, now = ok1 && ok2, sinceDays = M.since ? M.i - M.since : 0;
+  const dfmt = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric' });
+  const prog = Math.min(1, M.price / M.e200);
+  v.innerHTML = `<button class="back" data-back>${ic('back')}Wróć</button>
+    <div class="hero">${logo('BTC', 1)}<div><h1>Bitcoin<small>BTC</small></h1><span class="sub">Na żywo · odświeżanie co 30 s</span></div>
+      <div class="hp"><div class="price num${flash('BTC')}">${pln(M.price)}</div><span class="num mute">${Math.round(M.price).toLocaleString('pl-PL')} $</span></div></div>
+    <div class="grid-c"><div class="col">
+      <div class="verdict v-${now ? 'KUP' : 'x'}"><div class="vh"><div class="vi">${ic(now ? 'up' : 'clock')}</div><div class="big">${now ? 'Rynek rośnie' : 'Jeszcze nie'}</div></div>
+        <p>${now ? 'Oba warunki są spełnione – sygnały KUP są aktywne.' : `Trend spadkowy trwa od ${sinceDays} dni. Sygnały KUP wrócą, gdy oba warunki będą spełnione:`}</p>
+        <ul class="checks"><li class="${ok1 ? 'yes' : 'no'}"><span class="ci">${ic(ok1 ? 'check' : 'x')}</span><span>Bitcoin nad średnią 200-dniową (${Math.round(M.e200).toLocaleString('pl-PL')} $)${ok1 ? '' : ` – brakuje <b class="num">${pct(M.gap, false)}</b>`}</span></li>
+          <li class="${ok2 ? 'yes' : 'no'}"><span class="ci">${ic(ok2 ? 'check' : 'x')}</span><span>Średnia 200-dniowa rośnie${ok2 ? '' : ` – teraz spada o ${pct(-M.slope, false)} tygodniowo`}</span></li></ul>
+        <div style="margin-top:14px"><div class="mlabel"><span>${(prog * 100).toFixed(0)}% drogi do średniej</span></div><div class="meter ${now ? 'ok' : ''}" style="height:12px;margin-top:6px"><i style="width:${(prog * 100).toFixed(1)}%"></i></div></div></div>
+      ${now ? '' : `<div class="card"><h3>Kiedy może wrócić KUP?</h3><p class="sub" style="margin:-4px 0 6px">Jeśli Bitcoin będzie rósł w stałym tempie:</p>
+        <table class="trades"><thead><tr><th>Tempo wzrostu</th><th>Za ile</th><th>Kiedy</th><th>Cena BTC</th></tr></thead><tbody>
+        ${M.scen.map(x => `<tr><td>${x.l}</td><td class="num">${x.days ? weeks(x.days) : '> 2 lata'}</td><td>${x.days ? dfmt(x.path[x.days - 1][0]) : '–'}</td><td class="num">${x.days ? Math.round(x.price / 1000) + ' tys. $' : '–'}</td></tr>`).join('')}</tbody></table>
+        <p class="sub" style="margin:10px 0 0">Tempo z ostatnich 4 tygodni: <b class="num ${cls(M.pace)}">${pct(M.pace)}</b> tygodniowo${M.paceSim?.days ? ` – gdyby się utrzymało, KUP wróciłby ok. ${dfmt(M.paceSim.path[M.paceSim.days - 1][0])}` : ' – w tym tempie KUP nie wróci'}. Zwykłe korekty trwały 1–3 miesiące, bessy (2018, 2022, 2025–26) 10–14 miesięcy.</p></div>`}
+    </div><div class="col">
+      <div class="card chartcard"><h3>Ostatni rok${now ? '' : ' + scenariusze'}</h3><div class="fig"><canvas id="btcChart"></canvas></div>
+        <div class="legend"><span><i style="background:var(--ink)"></i>Bitcoin</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span>${now ? '' : '<span style="color:var(--buy)"><i class="d"></i>scenariusze</span>'}<span><i style="background:rgba(34,212,123,.35);height:8px"></i>okresy wzrostów</span></div></div>
+    </div></div>`;
   const cv = $('#btcChart');
   const draw = () => {
     const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1; cv.width = W * dpr; cv.height = H * dpr;
     const g = cv.getContext('2d'); g.scale(dpr, dpr);
     const back = 365, from = M.n - back, S = M.S;
     const fut = now ? [] : M.scen.map(x => x.path.slice(0, (x.days || 240) + 10));
-    const horizon = now ? 0 : Math.max(...fut.map(p => p.length));
-    const N = back + horizon;
+    const N = back + (now ? 0 : Math.max(...fut.map(p => p.length)));
     let lo = Infinity, hi = -Infinity;
     for (let k = from; k < M.n; k++) { lo = Math.min(lo, S.c[k], S.e200[k]); hi = Math.max(hi, S.c[k], S.e200[k]); }
-    fut.forEach(p => p.forEach(([, a, b]) => { hi = Math.max(hi, a, b); lo = Math.min(lo, a, b); }));
-    lo *= 0.95; hi *= 1.03;
-    const pad = { l: 8, r: 58, t: 12, b: 22 };
+    fut.forEach(p => p.forEach(([, a, b]) => { hi = Math.max(hi, a, b); lo = Math.min(lo, a, b); })); lo *= .95; hi *= 1.03;
+    const pad = { l: 6, r: 56, t: 10, b: 22 };
     const x = k => pad.l + k * (W - pad.l - pad.r) / N, y = v => pad.t + (Math.log(hi) - Math.log(v)) / (Math.log(hi) - Math.log(lo)) * (H - pad.t - pad.b);
-    g.font = '11px JetBrains Mono, monospace'; g.fillStyle = '#8b94a3'; g.strokeStyle = '#262c36'; g.lineWidth = 1;
-    for (let q = 0; q <= 4; q++) { const v2 = Math.exp(Math.log(lo) + (Math.log(hi) - Math.log(lo)) * q / 4); g.beginPath(); g.moveTo(pad.l, y(v2)); g.lineTo(W - pad.r, y(v2)); g.stroke(); g.fillText(Math.round(v2 / 1000) + 'k $', W - pad.r + 6, y(v2) + 4); }
-    // tło: okresy trendu wzrostowego
-    for (let k = from; k < M.n; k++) if (M.on[k]) { g.fillStyle = 'rgba(46,230,138,.07)'; g.fillRect(x(k - from), pad.t, x(1) - x(0) + .5, H - pad.t - pad.b); }
-    const xNow = x(back - 1); g.strokeStyle = '#3a414d'; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(xNow, pad.t); g.lineTo(xNow, H - pad.b); g.stroke(); g.setLineDash([]);
-    g.fillStyle = '#8b94a3'; g.fillText('dziś', xNow - 30, H - 6);
+    g.font = '500 11px Inter, sans-serif';
+    for (let q = 0; q <= 4; q++) { const v2 = Math.exp(Math.log(lo) + (Math.log(hi) - Math.log(lo)) * q / 4); g.strokeStyle = 'rgba(255,255,255,.06)'; g.beginPath(); g.moveTo(pad.l, y(v2)); g.lineTo(W - pad.r, y(v2)); g.stroke(); g.fillStyle = '#8a919c'; g.fillText(Math.round(v2 / 1000) + 'k $', W - pad.r + 6, y(v2) + 4); }
+    for (let k = from; k < M.n; k++) if (M.on[k]) { g.fillStyle = 'rgba(34,212,123,.08)'; g.fillRect(x(k - from), pad.t, x(1) - x(0) + .5, H - pad.t - pad.b); }
+    const xNow = x(back - 1); g.strokeStyle = 'rgba(255,255,255,.25)'; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(xNow, pad.t); g.lineTo(xNow, H - pad.b); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#8a919c'; g.fillText('dziś', xNow - 26, H - 6);
     const line = (pts, col, w = 2, dash = []) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); pts.forEach(([k, v2], j) => j ? g.lineTo(x(k), y(v2)) : g.moveTo(x(k), y(v2))); g.stroke(); g.setLineDash([]); };
-    const hist = []; const em = []; for (let k = from; k < M.n; k++) { hist.push([k - from, S.c[k]]); em.push([k - from, S.e200[k]]); }
-    line(em, '#ffc043', 2); line(hist, '#eef1f5', 2);
-    fut.forEach((p, j) => { const al = [.9, .6, .35][j];
-      line(p.map(([, a], k) => [back + k, a]), `rgba(46,230,138,${al})`, 1.6, [5, 4]); line(p.map(([, , b], k) => [back + k, b]), `rgba(255,192,67,${al})`, 1.2, [2, 4]);
-      const sc = M.scen[j]; if (sc.days) { const k = back + sc.days - 1; g.fillStyle = `rgba(46,230,138,${al})`; g.beginPath(); g.arc(x(k), y(sc.price), 4.5, 0, 7); g.fill(); } });
-    g.fillStyle = '#eef1f5'; g.beginPath(); g.arc(xNow, y(M.price), 5, 0, 7); g.fill();
+    const hist = [], em = []; for (let k = from; k < M.n; k++) { hist.push([k - from, S.c[k]]); em.push([k - from, S.e200[k]]); }
+    line(em, '#f5b83d', 2); line(hist, '#f3f4f6', 1.8);
+    fut.forEach((p, j) => { const al = [.95, .65, .4][j];
+      line(p.map(([, a], k) => [back + k, a]), `rgba(34,212,123,${al})`, 1.6, [5, 4]); line(p.map(([, , b], k) => [back + k, b]), `rgba(245,184,61,${al * .7})`, 1.2, [2, 4]);
+      const sc = M.scen[j]; if (sc.days) { const k = back + sc.days - 1; g.fillStyle = `rgba(34,212,123,${al})`; g.beginPath(); g.arc(x(k), y(sc.price), 4.5, 0, 7); g.fill(); } });
+    g.fillStyle = '#e8bf5c'; g.beginPath(); g.arc(xNow, y(M.price), 5, 0, 7); g.fill();
   };
   roB?.disconnect(); roB = new ResizeObserver(draw); roB.observe(cv);
 }
 
-// ---------- widok: portfel ----------
+// ---------- Portfel ----------
 function renderWallet() {
   const sells = [];
-  const bg = st.srv === true ? '<p class="note bgok">● Pilnowanie w tle włączone: sprawdzam pozycje co minutę i piszę na WhatsAppie (grupa „Sygnał”), także gdy aplikacja jest zamknięta.</p>'
-    : st.srv === false ? '<div class="card warnc"><h3>Serwer Sygnału nie odpowiada</h3><p>Pozycje są teraz pilnowane tylko przy otwartej aplikacji. Jeśli serwer nie jest jeszcze zainstalowany, wpisz na VPS (Termius) jedną komendę:</p><p class="num cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</p><div class="btnrow"><button class="ghost" id="copyCmd">Kopiuj komendę</button><button class="ghost" id="resync">Sprawdź ponownie</button></div></div>' : '';
-  $('#positions').innerHTML = (st.pos.length ? bg : '') + (st.pos.length ? st.pos.map(p => {
+  const srv = !st.pos.length ? '' : st.srv === true
+    ? `<div class="srv ok"><span class="si">${ic('check')}</span><div><b>Pilnowanie włączone</b><div class="sub">Sprawdzam pozycje co minutę i piszę na WhatsAppie, także gdy aplikacja jest zamknięta.</div></div></div>`
+    : st.srv === false ? `<div class="srv bad"><b>Serwer Sygnału nie odpowiada</b><div class="sub">Pozycje są pilnowane tylko przy otwartej aplikacji. Jeśli serwera jeszcze nie ma, wpisz na VPS:</div><div class="cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</div><div class="btnrow"><button class="btn ghost" id="copyCmd">Kopiuj komendę</button><button class="btn ghost" id="resync">Sprawdź ponownie</button></div></div>` : '';
+  const cards = st.pos.map(p => {
     const r = posRes(p);
-    if (!r) return `<div class="pos"><div class="hd"><b>${esc(p.sym)}</b><span class="note">ładuję…</span></div></div>`;
+    if (!r) return `<div class="pos"><div class="hd">${logo(p.sym)}<b>${esc(p.sym)}</b></div><div class="skel" style="height:40px"></div></div>`;
     const x = r.pos; if (x.state === 'SPRZEDAJ') sells.push(p.sym);
-    const val = p.amountPln ? p.amountPln * (1 + x.pl) : null;
-    return `<div class="pos s-${x.state}"><div class="hd"><b>${esc(nameOf(p.sym))}</b><span class="tag t-${x.state}">${x.state}</span></div>
-      <div class="pl num ${cls(x.pl)}">${pct(x.pl)}${val ? ` <span class="note">(${(val - p.amountPln).toLocaleString('pl-PL', { maximumFractionDigits: 0 })} zł)</span>` : ''}</div>
-      <div class="note">kupione ${dateStr(p.date)} po ${pln(p.priceUsd)} · teraz ${pln(r.price)} · stop ${pln(x.stop)}</div>
-      ${x.reasons.length ? `<ul>${x.reasons.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<ul><li>Trend trwa, stop podąża za ceną.</li></ul>'}
-      <div class="btnrow"><button class="ghost" data-sym="${esc(p.sym)}">Wykres i szczegóły</button><button class="ghost" data-sell="${esc(p.id)}">Sprzedałem</button></div></div>`;
-  }).join('') : '<div class="empty">Nie masz zapisanych pozycji. Gdy kupisz coś w Revolucie, otwórz monetę i naciśnij „Kupiłem”. Od tej chwili pilnuję momentu sprzedaży.</div>');
-  const b = $('#badge'); b.hidden = !sells.length; b.textContent = sells.length;
+    const lbl = x.phase === 'noc' ? 'UWAGA' : x.state;
+    return `<div class="pos s-${x.state}"><div class="hd">${logo(p.sym)}<div><b>${esc(nameOf(p.sym))}</b><div class="sub">${esc(p.sym)}</div></div>${tag(lbl)}</div>
+      <div class="pl num ${cls(x.pl)}">${pct(x.pl)}${p.amountPln ? `<small>${x.pl >= 0 ? '+' : ''}${zl(p.amountPln * x.pl)}</small>` : ''}</div>
+      <div class="det"><div>Kupione<b class="num">${pln(p.priceUsd)}</b></div><div>Teraz<b class="num${flash(p.sym)}">${pln(r.price)}</b></div><div>Stop<b class="num">${pln(x.stop)}</b></div></div>
+      <ul>${(x.reasons.length ? x.reasons : ['Trend trwa, stop podąża za ceną.']).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+      <div class="btnrow"><button class="btn ghost" data-sym="${esc(p.sym)}">Szczegóły</button><button class="btn ${x.state === 'SPRZEDAJ' ? 'gold' : 'ghost'}" data-sell="${esc(p.id)}">Sprzedałem</button></div></div>`;
+  }).join('');
+  document.querySelectorAll('.badge').forEach(b => { b.hidden = !sells.length; b.textContent = sells.length; });
   const tot = st.hist.reduce((a, h) => a + (h.amountPln ? h.amountPln * h.ret : 0), 0);
-  $('#history').innerHTML = st.hist.length ? `<table class="trades"><thead><tr><th>Moneta</th><th>Kupione</th><th>Sprzedane</th><th>Wynik</th></tr></thead><tbody>${st.hist.slice().reverse().map(h => `<tr><td>${esc(h.sym)}</td><td>${dateStr(h.date)}</td><td>${dateStr(h.sold)}</td><td class="num ${cls(h.ret)}">${pct(h.ret)}</td></tr>`).join('')}</tbody></table>${tot ? `<p class="note">Łącznie: <b class="num ${cls(tot)}">${tot.toLocaleString('pl-PL', { maximumFractionDigits: 0 })} zł</b></p>` : ''}` : '<div class="empty">Jeszcze nic nie sprzedałeś.</div>';
+  $('#v-wallet').innerHTML = `${srv}
+    <h2 class="sec">Otwarte pozycje${st.pos.length ? ` (${st.pos.length}/6)` : ''}</h2>
+    ${st.pos.length ? `<div class="posgrid">${cards}</div>` : '<div class="empty">Nie masz zapisanych pozycji.<br>Gdy coś kupisz, otwórz monetę i naciśnij „Kupiłem” – od tej chwili pilnuję momentu sprzedaży.</div>'}
+    <h2 class="sec">Historia sprzedanych</h2>
+    ${st.hist.length ? `<div class="card"><table class="trades"><thead><tr><th>Moneta</th><th>Kupione</th><th>Sprzedane</th><th>Wynik</th></tr></thead><tbody>${st.hist.slice().reverse().map(h => `<tr><td>${esc(h.sym)}</td><td>${dateStr(h.date)}</td><td>${dateStr(h.sold)}</td><td class="num ${cls(h.ret)}">${pct(h.ret)}${h.amountPln ? ` · ${zl(h.amountPln * h.ret)}` : ''}</td></tr>`).join('')}</tbody></table>${tot ? `<div class="total"><span>Suma</span><span class="num ${cls(tot)}">${tot > 0 ? '+' : ''}${zl(tot)}</span></div>` : ''}</div>` : '<div class="empty">Jeszcze nic nie sprzedałeś.</div>'}`;
+}
+function sideFoot() {
+  const el = $('#sideFoot'); if (!el) return;
+  el.innerHTML = `<div><span class="dot" style="background:${st.srv ? 'var(--buy)' : st.srv === false ? 'var(--warn)' : 'var(--mute)'}"></span>Serwer: ${st.srv ? 'online' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</div>
+    <div style="margin-top:4px">${st.loadedAt ? 'Odświeżono ' + new Date(st.loadedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : 'Ładuję dane…'}</div>`;
 }
 
-// ---------- widok: jak to działa ----------
+// ---------- Jak to działa ----------
 function renderInfo() {
   const s = st.stats, P = s?.pool, O = s?.oos;
   const yrs = s ? Object.entries(s.years) : [];
   if (yrs.length) { const y0 = +yrs[0][0], y1 = +yrs[yrs.length - 1][0]; for (let y = y0; y <= y1; y++) if (!s.years[y]) yrs.push([String(y), { n: 0, avg: 0 }]); yrs.sort((a, b) => a[0] - b[0]); }
   const maxAbs = Math.max(...yrs.map(([, v]) => Math.abs(v.avg)), .01);
-  $('#v-info').innerHTML = `<div class="info">
-    <h2>Co robi Sygnał</h2>
-    <p>Przez całą dobę sprawdzam ${coinList().length} kryptowalut z Revoluta i daję jeden z trzech komunikatów: <b>KUP</b>, <b>TRZYMAJ/UWAGA</b> albo <b>SPRZEDAJ</b>.</p>
-    <h3>Zasada kupna (testowana)</h3>
-    <ul><li>Bitcoin jest nad rosnącą średnią 200-dniową, czyli cały rynek jest w hossie.</li><li>Moneta jest nad swoją średnią 200-dniową.</li><li>Dzień zamyka się na najwyższym poziomie od 50 dni (wybicie).</li></ul>
-    <h3>Zasada sprzedaży</h3>
-    <ul><li>Stop startowy: cena zakupu minus 2,5× dzienna zmienność (ATR).</li><li>Potem stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× ATR. Przy bardzo dużych wahaniach może lekko się obniżyć, żeby nie wyrzuciło Cię przypadkiem (w testach dawało to lepsze wyniki niż stop, który nigdy nie schodzi).</li><li>Liczy się cena na koniec dnia (dzień na giełdzie kończy się o 01:00 naszego czasu). Chwilowy spadek pod stop w ciągu dnia to tylko UWAGA, bo często od razu odbija. W testach sprzedawanie na takich spadkach dawało prawie o połowę mniejszy zysk.</li><li>Gdy dzień zamknie się pod stopem, w nocy dostajesz tylko informację: „nic nie rób, decyzja o 9:00”. <b>O 9:00 przychodzi jedna jasna wiadomość</b>: 🚨 SPRZEDAJ teraz (cena nadal pod stopem) albo ✅ TRZYMAJ (cena wróciła nad stop). Testy na danych 4-godzinnych: decyzja o 9:00 wypadała najlepiej, lepiej niż o 1:00, 5:00 czy 13:00.</li><li>SPRZEDAJ także wtedy, gdy po 20 dniach pozycja nadal nie jest na plusie.</li><li>UWAGA, gdy cena jest mniej niż 3% nad stopem albo chwilowo pod nim.</li><li>Najwyżej 6 pozycji naraz. Przy 6 otwartych nowe KUP nie przychodzą (tak liczyłem symulację portfela).</li></ul>
-    <h3>Dlaczego tak, a nie Fibonacci i świeczki</h3>
-    <p>Przetestowałem na historii kilka podejść: punktację z formacji (wyższe szczyty i dołki, odbicia od Fibonacciego 38–62%, przecięcia średnich, MACD, RSI, wolumen), łapanie dołków po wyprzedaniu i wybicia. Formacje i Fibonacci po opłatach Revoluta traciły. Łapanie dołków traciło zawsze. Wybicia z filtrem rynku zarabiały. Formacje zostały w aplikacji jako opis i „siła trendu”, ale o KUP decyduje to, co działało.</p>
-    ${P ? `<div class="card"><h3>Wyniki na ${Object.keys(s.coins).length} monetach, ${P.n} transakcji</h3>
-      <div class="stats"><div><b class="num">${pct(P.win, false)}</b><span>transakcji zyskownych</span></div><div><b class="num up">${pct(P.avgWin)}</b><span>średni zysk w ~${days(P.medDaysWin)}</span></div><div><b class="num dn">${pct(P.avgLoss)}</b><span>średnia strata w ~${days(P.medDaysLoss)}</span></div><div><b class="num up">${pct(P.avg)}</b><span>średnio na transakcję po opłatach</span></div></div>
-      <p class="note">Od 2023 (dane, na których niczego nie dopasowywałem): ${O.n} transakcji, ${pct(O.win, false)} zyskownych, średnio ${pct(O.avg)} na transakcję.</p>
-      <div class="bars">${yrs.map(([y, v]) => `<div class="bar"><span class="num">${y} (${v.n})</span><span class="tr"><i style="width:${(Math.abs(v.avg) / maxAbs * 100).toFixed(0)}%;background:${v.avg >= 0 ? 'var(--buy)' : 'var(--sell)'}"></i></span><span class="num ${cls(v.avg)}">${v.n ? pct(v.avg) : 'z boku'}</span></div>`).join('')}</div>
-      <p class="note">Średni wynik transakcji w danym roku. W 2022 (bessa, BTC −65%) filtr rynku nie dał ani jednego sygnału, więc kapitał był bezpieczny. W latach 2025–2026 rynek szedł bokiem i w dół, a strategia traciła po trochu.</p></div>` : ''}
-    <h3>Jak grać, żeby wyszło jak w testach</h3>
-    <ul><li><b>Kupuj na Revolut X, nie w zakładce Krypto.</b> Symulacja portfela od 2023: zwykły Revolut daje około 0–2% rocznie, a Revolut X 20–35% rocznie. Opłata 1,49% plus spread przy każdym ruchu zjada większość zysku.</li>
-      <li><b>Najwyżej 6 pozycji naraz</b>, a każda tak duża, żeby strata na stopie wynosiła około 2% całego kapitału. Aplikacja wyliczy kwotę, gdy podasz kapitał. W testach obniżało to najgorszy spadek portfela z około 50% do około 37%.</li>
-</ul>
-    <h3>Czego się spodziewać</h3>
-    <p>Na 3 transakcje zwykle 2 kończą się małą stratą, a 1 dużym zyskiem, który pokrywa resztę z nawiązką. Najważniejsze: <b>trzymaj się sygnałów, także stopu</b>. Kto ucina zyski za wcześnie albo nie sprzedaje na stopie, psuje cały rachunek. Sygnałów jest mało, a w bessie miesiącami nie ma żadnego.</p>
-    <h3>Ustawienia</h3>
-    <div class="setrow"><label>Gdzie kupujesz<select id="plat"><option value="revolut" ${st.set.platform !== 'x' ? 'selected' : ''}>Revolut, zakładka Krypto (1,49% + spread)</option><option value="x" ${st.set.platform === 'x' ? 'selected' : ''}>Revolut X (0–0,09%)</option></select></label>
-      <label>Opłata, % przy każdej transakcji<input id="fee" type="number" step="0.01" value="${esc(st.set.feePct)}"></label></div>
-    <div class="setrow" style="margin-top:12px"><label>Ile masz na krypto w sumie (zł) – do wyliczenia, ile kupić<input id="cap" type="number" inputmode="decimal" value="${esc(st.set.capital || '')}"></label><button class="ghost" id="saveFee">Zapisz</button></div>
-    <p class="note">Revolut X to giełda Revoluta na tym samym koncie, z opłatą 0% przy zleceniu z limitem i 0,09% przy zleceniu natychmiastowym. W testach to największa poprawa wyników.</p>
-    <div class="setrow" style="margin-top:12px"><label>Dodaj inną monetę (symbol z Binance, np. TAO)<input id="addSym" autocapitalize="characters"></label><button class="ghost" id="addBtn">Dodaj</button></div>
-    ${st.extra.length ? `<p class="note">Dodane: ${st.extra.map(x => `${esc(x)} <button class="chip" data-del="${esc(x)}">usuń</button>`).join(' ')}</p>` : ''}
-    <h3 id="bg">Pilnowanie w tle i powiadomienia</h3>
-    <p>Gdy aplikacja jest otwarta, ceny odświeżają się co 30 sekund. Gdy jest zamknięta, pilnuje serwer Sygnału na Twoim VPS: pozycje sprawdza co minutę, cały rynek co 5 minut, a wiadomości wysyła na <b>WhatsApp, do grupy „Sygnał”</b> przez Gońca. Po kliknięciu „Kupiłem” pozycja trafia na serwer sama.</p>
-    <div class="card"><h3>Instalacja serwera (raz)</h3>
-      <p>W Termiusie, na serwerze, wklej:</p>
-      <p class="num cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</p>
-      <button class="ghost wide" id="copyCmd">Kopiuj komendę</button>
-      <p class="note">Komenda sama zakłada grupę „Sygnał” w Gońcu. Gońca ani innych aplikacji nie zmienia. Stan serwera: <b>${st.srv === true ? 'działa ✓' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</b></p></div>
-    <p class="note">Co przychodzi: <b>🟢 KUP</b> (od razu, gdy cena przebije poziom wybicia), <b>✅ Pilnuję</b> (po „Kupiłem”), <b>💰</b> zysk +20/50/100%, <b>⚠️ UWAGA</b>, a potem częściej: ruch ceny o 2% i ostrzeżenie „tuż nad stopem”, na koniec <b>🚨 SPRZEDAJ</b>. Dochodzi jeszcze zmiana kierunku całego rynku.</p>
-    <button class="ghost wide" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia w aplikacji włączone ✓' : 'Włącz też powiadomienia w samej aplikacji'}</button>
-    <p class="note" style="margin-top:22px">To narzędzie pokazuje wyniki reguł na historii. Przeszłość nie gwarantuje przyszłości, a krypto potrafi spaść o połowę w kilka tygodni. Wchodź kwotami, których stratę zniesiesz.</p>
-  </div>`;
+  const rule = (c, i, t, d) => `<div class="rule ${c}"><div class="ri">${ic(i)}</div><div><b>${t}</b><span>${d}</span></div></div>`;
+  $('#v-info').innerHTML = `<div class="info"><div class="grid-c"><div class="col">
+    <div class="card"><h3>Zasady kupna i sprzedaży</h3><div class="rules">
+      ${rule('r-buy', 'up', 'KUP', 'Bitcoin nad rosnącą średnią 200-dniową, moneta nad swoją średnią 200-dniową i cena przebija najwyższy poziom z 50 dni. Wiadomość przychodzi od razu.')}
+      ${rule('r-buy', 'check', 'TRZYMAJ', 'Trend trwa. Stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× dzienna zmienność (ATR). Stop startowy: zakup minus 2,5× ATR.')}
+      ${rule('r-warn', 'alert', 'UWAGA', 'Cena jest mniej niż 3% nad stopem albo chwilowo pod nim. Liczy się zamknięcie dnia (01:00) – nie sprzedawaj w panice w ciągu dnia.')}
+      ${rule('r-sell', 'down', 'SPRZEDAJ', 'Dzień zamknął się pod stopem, a o 9:00 cena nadal jest pod stopem. W nocy dostajesz tylko „nic nie rób, decyzja o 9:00”. Także: po 20 dniach bez zysku.')}
+      ${rule('r-wait', 'pause', 'CZEKAJ / NIE KUPUJ', 'Brak wybicia albo rynek w trendzie spadkowym. Najwyżej 6 pozycji naraz.')}
+    </div></div>
+    <div class="card"><h3>Dlaczego tak, a nie Fibonacci i świeczki</h3><p style="margin:0">Na historii testowałem formacje (szczyty i dołki, Fibonacci 38–62%, przecięcia średnich, MACD, RSI, wolumen), łapanie dołków i wybicia. Po opłatach formacje i łapanie dołków traciły, a wybicia z filtrem rynku zarabiały. Formacje zostały jako opis i „siła trendu”.</p></div>
+    <div class="card"><h3>Jak grać, żeby wyszło jak w testach</h3><ul>
+      <li><b>Kupuj na Revolut X</b> – opłata 0–0,09% zamiast 1,49% + spread. W symulacji portfela od 2023: ok. 20–35% rocznie zamiast 0–2%.</li>
+      <li><b>Najwyżej 6 pozycji</b>, każda tak duża, żeby strata na stopie wynosiła ok. 2% kapitału. Aplikacja liczy kwotę sama.</li>
+      <li><b>Trzymaj się sygnałów.</b> Na 3 transakcje zwykle 2 to małe straty, a 1 duży zysk, który pokrywa resztę z nawiązką.</li></ul></div>
+  </div><div class="col">
+    ${P ? `<div class="card"><h3>Wyniki testów strategii</h3><p class="sub" style="margin:-4px 0 10px">${Object.keys(s.coins).length} monet, ${P.n} transakcji, opłata ${String(s.settings?.feePct ?? st.set.feePct).replace('.', ',')}%</p>
+      <div class="stats"><div><b class="num">${pct(P.win, false)}</b><span>zyskownych</span></div><div><b class="num up">${pct(P.avgWin)}</b><span>średni zysk (~${days(P.medDaysWin)})</span></div><div><b class="num dn">${pct(P.avgLoss)}</b><span>średnia strata (~${days(P.medDaysLoss)})</span></div></div>
+      <div class="stats" style="grid-template-columns:1fr 1fr;margin-top:8px"><div><b class="num up">${pct(P.avg)}</b><span>średnio na transakcję</span></div><div><b class="num ${cls(O.avg)}">${pct(O.avg)}</b><span>od 2023 (${O.n} transakcji, dane bez dopasowania)</span></div></div>
+      <h3 style="margin-top:16px">Średni wynik transakcji rok po roku</h3>
+      <div class="yrbars">${yrs.map(([y, v]) => { const h = Math.abs(v.avg) / maxAbs * 46; return `<div class="yb"><div class="col" style="height:${h}%;${v.avg >= 0 ? 'bottom:50%' : 'top:50%'};background:${v.n ? (v.avg >= 0 ? 'var(--buy)' : 'var(--sell)') : 'transparent'}"></div><span class="val num ${cls(v.avg)}" style="${v.avg >= 0 ? `bottom:calc(50% + ${h}% + 2px)` : `top:calc(50% + ${h}% + 2px)`}">${v.n ? pct(v.avg) : 'z boku'}</span><span class="lbl">${y.slice(2)}</span></div>`; }).join('')}</div>
+      <p class="sub" style="margin:28px 0 0">W 2022 (bessa) filtr rynku nie dał ani jednego sygnału. W 2025–2026 rynek szedł bokiem i w dół, a strategia traciła po trochu.</p></div>` : ''}
+    <div class="card"><h3>Ustawienia</h3><div class="form">
+      <label>Gdzie kupujesz<select id="plat"><option value="revolut" ${st.set.platform !== 'x' ? 'selected' : ''}>Revolut – zakładka Krypto (1,49% + spread)</option><option value="x" ${st.set.platform === 'x' ? 'selected' : ''}>Revolut X (0–0,09%)</option></select></label>
+      <div class="two"><label>Opłata, % przy transakcji<input id="fee" type="number" step="0.01" value="${esc(st.set.feePct)}"></label><label>Ile masz na krypto (zł)<input id="cap" type="number" inputmode="decimal" value="${esc(st.set.capital || '')}"></label></div>
+      <button class="btn gold" id="saveFee">Zapisz</button>
+      <div class="two" style="align-items:end"><label>Dodaj monetę (symbol z Binance, np. TAO)<input id="addSym" autocapitalize="characters"></label><button class="btn ghost" id="addBtn">Dodaj</button></div>
+      ${st.extra.length ? `<div class="chips">${st.extra.map(x => `<button class="chip" data-del="${esc(x)}">${esc(x)} ✕</button>`).join('')}</div>` : ''}
+    </div></div>
+    <div class="card" id="bg"><h3>Pilnowanie w tle (WhatsApp)</h3><p class="sub" style="margin:-4px 0 0">Serwer na Twoim VPS sprawdza pozycje co minutę, rynek co 5 minut i pisze do grupy „Sygnał”. Stan: <b class="${st.srv ? 'up' : ''}">${st.srv === true ? 'działa' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</b></p>
+      <div class="cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</div>
+      <div class="btnrow"><button class="btn ghost" id="copyCmd">Kopiuj komendę instalacji</button><button class="btn ghost" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia w aplikacji ✓' : 'Powiadomienia w aplikacji'}</button></div>
+      <p class="sub" style="margin:10px 0 0">Aktualizacja serwera: <span class="num">sudo sygnal-aktualizuj</span></p></div>
+    <p class="sub">To narzędzie pokazuje wyniki reguł na historii. Przeszłość nie gwarantuje przyszłości, a krypto potrafi spaść o połowę w kilka tygodni.</p>
+  </div></div></div>`;
 }
 
 // ---------- nawigacja ----------
 function route(soft) {
-  if (soft && location.hash === '#info') return;
   const h = location.hash.slice(1);
   const v = h.startsWith('coin-') ? 'coin' : ['wallet', 'info', 'btc'].includes(h) ? h : 'market';
+  if (soft && v === 'info') { sideFoot(); return; }
   document.querySelectorAll('.view').forEach(el => el.hidden = el.id !== 'v-' + v);
-  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === (v === 'coin' || v === 'btc' ? 'market' : v)));
+  const tabV = v === 'coin' ? 'market' : v;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === (v === 'btc' ? 'market' : tabV)));
+  document.querySelectorAll('.sidenav button').forEach(b => b.classList.toggle('on', b.dataset.v === tabV));
+  $('#pageTitle').textContent = v === 'coin' ? nameOf(h.slice(5)) : TITLES[v];
   if (v === 'market') renderMarket();
   if (v === 'coin') renderCoin(h.slice(5));
-  if (v === 'wallet') renderWallet();
+  if (v === 'wallet' || st.loadedAt) renderWallet();
   if (v === 'info') renderInfo();
   if (v === 'btc') renderBtc();
   if (v !== 'coin') ro?.disconnect();
-  if (st.loadedAt) renderWallet();
+  if (v !== 'btc') roB?.disconnect();
+  sideFoot(); st.flash = null;
 }
+
 addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
 
 document.addEventListener('click', async e => {
+  const tr = e.target.closest('tr[data-sym]'); if (tr) { location.hash = 'coin-' + tr.dataset.sym; return; }
   const t = e.target.closest('button'); if (!t) return;
-  if (t.dataset.v) { location.hash = t.dataset.v === 'market' ? '' : t.dataset.v; if (t.dataset.go) setTimeout(() => $('#bg')?.scrollIntoView(), 50); }
+  if (t.dataset.v) { const nh = t.dataset.v === 'market' ? '' : t.dataset.v; if (location.hash.slice(1) === nh) route(); else location.hash = nh; }
   else if (t.dataset.sym) location.hash = 'coin-' + t.dataset.sym;
   else if (t.hasAttribute('data-back')) history.length > 1 ? history.back() : (location.hash = '');
-  else if (t.dataset.f) { st.filter = t.dataset.f; document.querySelectorAll('.filters .chip').forEach(c => c.classList.toggle('on', c === t)); renderMarket(); }
+  else if (t.dataset.f) { st.filter = t.dataset.f; renderMarket(); }
   else if (t.dataset.range) { st.range = +t.dataset.range; route(); }
   else if (t.dataset.buy) openBuy(t.dataset.buy);
   else if (t.dataset.sell) openSell(t.dataset.sell);
@@ -447,7 +502,7 @@ document.addEventListener('click', async e => {
   else if (t.id === 'refresh') load();
   else if (t.id === 'copyCmd') { try { await navigator.clipboard.writeText('curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash'); t.textContent = 'Skopiowano ✓'; } catch { t.textContent = 'Zaznacz komendę i skopiuj ręcznie'; } }
   else if (t.id === 'resync') { t.textContent = 'Sprawdzam…'; await serverHello(); if (st.srv) await syncPositions(); renderWallet(); }
-  else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; st.set.capital = +$('#cap').value || 0; LS.set('settings', st.set); syncPositions(); load(); t.textContent = 'Zapisano ✓'; }
+  else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; st.set.capital = +$('#cap').value || 0; LS.set('settings', st.set); syncPositions(); load(); }
   else if (t.id === 'addBtn') { const s = $('#addSym').value.trim().toUpperCase().replace(/USDT$/, ''); if (!s) return;
     try { st.candles[s] = await klines(s); st.extra = [...new Set([...st.extra, s])]; LS.set('extra', st.extra); analyzeAll(); renderInfo(); } catch { $('#addSym').value = ''; $('#addSym').placeholder = 'Nie ma pary ' + s + '/USDT'; } }
   else if (t.dataset.del) { st.extra = st.extra.filter(x => x !== t.dataset.del); LS.set('extra', st.extra); delete st.res[t.dataset.del]; renderInfo(); }
