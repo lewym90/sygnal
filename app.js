@@ -446,7 +446,7 @@ function renderInfo() {
       ${rule('r-buy', 'check', 'TRZYMAJ', 'Trend trwa. Stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× dzienna zmienność (ATR). Stop startowy: zakup minus 2,5× ATR.')}
       ${rule('r-warn', 'alert', 'UWAGA', 'Cena jest mniej niż 3% nad stopem albo chwilowo pod nim. Liczy się zamknięcie dnia (01:00) – nie sprzedawaj w panice w ciągu dnia.')}
       ${rule('r-sell', 'down', 'SPRZEDAJ', 'Dzień zamknął się pod stopem, a o 9:00 cena nadal jest pod stopem. W nocy dostajesz tylko „nic nie rób, decyzja o 9:00”. Także: po 20 dniach bez zysku.')}
-      ${rule('r-wait', 'pause', 'CZEKAJ / NIE KUPUJ', 'Brak wybicia albo rynek w trendzie spadkowym. Najwyżej 6 pozycji naraz.')}
+      ${rule('r-wait', 'pause', 'CZEKAJ / NIE KUPUJ', 'Brak wybicia albo rynek w trendzie spadkowym. Najwyżej 6 pozycji naraz – gdy KUP przychodzi dla wielu monet, bierz pierwsze, które przyjdą (test: kolejność wyboru nie zmieniała wyniku).')}
     </div></div>
     <div class="card"><h3>Dlaczego tak, a nie Fibonacci i świeczki</h3><p style="margin:0">Na historii testowałem formacje (szczyty i dołki, Fibonacci 38–62%, przecięcia średnich, MACD, RSI, wolumen), łapanie dołków i wybicia. Po opłatach formacje i łapanie dołków traciły, a wybicia z filtrem rynku zarabiały. Formacje zostały jako opis i „siła trendu”.</p></div>
     <div class="card"><h3>Jak grać, żeby wyszło jak w testach</h3><ul>
@@ -459,7 +459,8 @@ function renderInfo() {
       <div class="stats" style="grid-template-columns:1fr 1fr;margin-top:8px"><div><b class="num up">${pct(P.avg)}</b><span>średnio na transakcję</span></div><div><b class="num ${cls(O.avg)}">${pct(O.avg)}</b><span>od 2023 (${O.n} transakcji, dane bez dopasowania)</span></div></div>
       <h3 style="margin-top:16px">Średni wynik transakcji rok po roku</h3>
       <div class="yrbars">${yrs.map(([y, v]) => { const h = Math.abs(v.avg) / maxAbs * 46; return `<div class="yb"><div class="col" style="height:${h}%;${v.avg >= 0 ? 'bottom:50%' : 'top:50%'};background:${v.n ? (v.avg >= 0 ? 'var(--buy)' : 'var(--sell)') : 'transparent'}"></div><span class="val num ${cls(v.avg)}" style="${v.avg >= 0 ? `bottom:calc(50% + ${h}% + 2px)` : `top:calc(50% + ${h}% + 2px)`}">${v.n ? pct(v.avg) : 'z boku'}</span><span class="lbl">${y.slice(2)}</span></div>`; }).join('')}</div>
-      <p class="sub" style="margin:28px 0 0">W 2022 (bessa) filtr rynku nie dał ani jednego sygnału. W 2025–2026 rynek szedł bokiem i w dół, a strategia traciła po trochu.</p></div>` : ''}
+      <p class="sub" style="margin:28px 0 0"><b>Uczciwy test portfela</b> (6 pozycji, każdego dnia tylko monety płynne w tamtym momencie, łącznie z tymi, które później upadły, np. LUNA): <b>2020–2026 ok. 45% rocznie, 2023–2026 ok. 12–15% rocznie</b>, najgorszy spadek portfela ok. 40–50%. Powyższe liczby dotyczą dzisiejszej listy monet i są przez to wyższe.</p>
+      <p class="sub" style="margin:10px 0 0">W 2022 (bessa) filtr rynku nie dał ani jednego sygnału. W 2025–2026 rynek szedł bokiem i w dół, a strategia traciła po trochu.</p></div>` : ''}
     <div class="card"><h3>Ustawienia</h3><div class="form">
       <label>Gdzie kupujesz<select id="plat"><option value="revolut" ${st.set.platform !== 'x' ? 'selected' : ''}>Revolut – zakładka Krypto (1,49% + spread)</option><option value="x" ${st.set.platform === 'x' ? 'selected' : ''}>Revolut X (0–0,09%)</option></select></label>
       <div class="two"><label>Opłata, % przy transakcji<input id="fee" type="number" step="0.01" value="${esc(st.set.feePct)}"></label><label>Ile masz na krypto (zł)<input id="cap" type="number" inputmode="decimal" value="${esc(st.set.capital || '')}"></label></div>

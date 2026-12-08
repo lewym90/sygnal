@@ -1,7 +1,13 @@
 // Logika pilnowania: rynek (KUP od razu przy wybiciu, kierunek rynku) i pozycje (Pilnuję / UWAGA / SPRZEDAJ).
 // Zwraca listę wiadomości; stan (co już wysłano) trzyma obiekt `state`.
 import * as E from '../engine.js';
-import { COINS } from '../coins.js';
+import { COINS as COINS0 } from '../coins.js';
+// lista monet odświeżana co tydzień na GitHubie; serwer pobiera ją raz na dobę
+let COINS = COINS0, coinsAt = 0;
+async function refreshCoins() {
+  if (Date.now() - coinsAt < 24 * 3600e3) return; coinsAt = Date.now();
+  try { const l = await (await fetch('https://lewym90.github.io/sygnal/coins.json', { cache: 'no-store' })).json(); if (Array.isArray(l) && l.length >= 30) COINS = l; } catch {}
+}
 
 const API = 'https://data-api.binance.vision/api/v3';
 export const APP = 'https://lewym90.github.io/sygnal/';
@@ -45,6 +51,7 @@ const closed = d => d[d.length - 1][0] + 864e5 > Date.now() ? d.slice(0, -1) : d
 
 // positions: [{id, sym, date, priceUsd}], state: obiekt (zapisywany przez wywołującego), full: czy skanować cały rynek
 export async function check(positions, state, { full = true } = {}) {
+  await refreshCoins();
   const R = await plnRate();
   const pln = v => (v * R).toLocaleString('pl-PL', { maximumSignificantDigits: 5 }) + ' zł';
   const pc = x => (x > 0 ? '+' : '') + (x * 100).toFixed(1).replace('.', ',') + '%';
