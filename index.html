@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0f12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sygnał">
+<title>Sygnał – kiedy kupić, kiedy sprzedać</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 22 L10 15 L15 19 L23 8 L29 12" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="8" r="3.2" fill="var(--buy)"/></svg>Sygnał</div>
+  <button id="refresh" class="iconbtn" aria-label="Odśwież"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+</header>
+
+<main>
+  <section id="v-market" class="view">
+    <div id="regime" class="regime"></div>
+    <div class="filters" role="tablist">
+      <button class="chip on" data-f="all">Wszystkie</button>
+      <button class="chip" data-f="KUP">Kup</button>
+      <button class="chip" data-f="BLISKO">Blisko</button>
+    </div>
+    <div id="list" class="list"><div class="loading">Pobieram wykresy…</div></div>
+    <p class="updated" id="updated"></p>
+  </section>
+
+  <section id="v-coin" class="view" hidden></section>
+
+  <section id="v-wallet" class="view" hidden>
+    <h2>Moje pozycje</h2>
+    <div id="positions"></div>
+    <h2>Historia</h2>
+    <div id="history"></div>
+  </section>
+
+  <section id="v-info" class="view" hidden></section>
+</main>
+
+<nav class="tabs">
+  <button data-v="market" class="on"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>Rynek</button>
+  <button data-v="wallet"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M16 12.5h2M3 10h18" stroke="currentColor" stroke-width="2"/></svg>Portfel<span id="badge" class="badge" hidden></span></button>
+  <button data-v="info"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 11v6M12 7.5v.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Jak to działa</button>
+</nav>
+
+<dialog id="buyDlg">
+  <form id="buyForm" method="dialog">
+    <h3>Zapisz zakup <span id="buySym"></span></h3>
+    <label>Cena za 1 szt. w PLN (jak w Revolucie)<input id="buyPrice" type="number" step="any" inputmode="decimal" required></label>
+    <label>Ile wydałeś (PLN, opcjonalnie)<input id="buyAmt" type="number" step="any" inputmode="decimal"></label>
+    <label>Data zakupu<input id="buyDate" type="datetime-local" required></label>
+    <div class="row"><button type="button" class="ghost" data-close>Anuluj</button><button class="primary" type="submit">Zapisz</button></div>
+  </form>
+</dialog>
+<dialog id="sellDlg">
+  <form id="sellForm" method="dialog">
+    <h3>Sprzedałem <span id="sellSym"></span></h3>
+    <label>Cena sprzedaży w PLN<input id="sellPrice" type="number" step="any" inputmode="decimal" required></label>
+    <div class="row"><button type="button" class="danger ghost" id="delPos">Usuń bez zapisu</button><button type="button" class="ghost" data-close>Anuluj</button><button class="primary" type="submit">Zapisz</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

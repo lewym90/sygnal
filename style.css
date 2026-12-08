@@ -1,0 +1,129 @@
+/* Sygnał — terminal sygnałów: czarne tło, zielony = kup, czerwony = sprzedaj, bursztyn = uwaga */
+:root{
+  --bg:#0d0f12;--card:#161a20;--card2:#1d222a;--line:#262c36;--ink:#eef1f5;--mute:#8b94a3;
+  --buy:#2ee68a;--buyd:#0f3d27;--sell:#ff5466;--selld:#45161d;--warn:#ffc043;--warnd:#3f3012;--blue:#6aa8ff;
+  --r:16px;--mono:'JetBrains Mono',ui-monospace,monospace;
+  --safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px);
+}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Inter Tight',system-ui,-apple-system,sans-serif;overflow-x:clip;padding-bottom:calc(76px + var(--safe-b))}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button{font:inherit;color:inherit;cursor:pointer}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+h2{font-size:20px;margin:26px 0 10px}
+
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:calc(10px + var(--safe-t)) 18px 10px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:9px;align-items:center;font-weight:800;font-size:21px;letter-spacing:-.02em}
+.brand svg{width:30px;height:30px;color:var(--ink)}
+.iconbtn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center}
+.iconbtn svg{width:22px;height:22px}
+.iconbtn.spin svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+
+main{max-width:760px;margin:0 auto;padding:16px max(16px,4vw)}
+
+.regime{border-radius:var(--r);padding:18px;margin-bottom:14px;border:1px solid var(--line);background:var(--card)}
+.regime.ok{background:linear-gradient(135deg,var(--buyd),var(--card) 70%);border-color:#1f6b45}
+.regime.bad{background:linear-gradient(135deg,var(--selld),var(--card) 70%);border-color:#6b2530}
+.regime h3{margin:0 0 4px;font-size:19px;line-height:1.25}
+.regime p{margin:0;color:var(--mute);font-size:15px}
+.regime .meter{margin-top:12px;height:8px;border-radius:9px;background:var(--line);overflow:hidden}
+.regime .meter i{display:block;height:100%;background:var(--warn);border-radius:9px}
+
+.filters{display:flex;gap:8px;margin:4px 0 12px;flex-wrap:wrap}
+.chip{min-height:38px;padding:0 15px;border-radius:99px;border:1px solid var(--line);background:var(--card);font-weight:600;font-size:15px}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+.list{display:grid;gap:8px}
+.coin{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;border-radius:var(--r);background:var(--card);border:1px solid var(--line);text-align:left;width:100%}
+.coin:active{background:var(--card2)}
+.logo{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:13px;background:var(--card2);letter-spacing:-.02em}
+.coin .nm{font-weight:700;font-size:17px;line-height:1.2}
+.coin .sub{color:var(--mute);font-size:13.5px;margin-top:2px;display:flex;gap:10px;flex-wrap:wrap}
+.coin .right{text-align:right;display:grid;gap:5px;justify-items:end}
+.up{color:var(--buy)}.dn{color:var(--sell)}
+.tag{display:inline-block;padding:3px 10px;border-radius:99px;font-weight:800;font-size:12.5px;letter-spacing:.02em;white-space:nowrap}
+.t-KUP,.t-TRZYMAJ{background:var(--buy);color:#04150c}
+.t-BLISKO,.t-UWAGA{background:var(--warn);color:#241800}
+.t-SPRZEDAJ{background:var(--sell);color:#fff}
+.t-CZEKAJ{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.t-SŁABA,.t-RYNEK{background:transparent;color:var(--mute);border:1px solid var(--line)}
+.loading,.empty{padding:30px 10px;color:var(--mute);text-align:center}
+.updated{color:var(--mute);font-size:13px;text-align:center;margin-top:16px}
+
+/* szczegóły */
+.back{background:none;border:0;color:var(--mute);padding:6px 0 12px;font-weight:600;min-height:44px}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.hero h1{margin:0;font-size:clamp(28px,7vw,40px);line-height:1.05;letter-spacing:-.03em}
+.hero .price{font-size:clamp(22px,5.5vw,30px);font-weight:700}
+.verdict{border-radius:var(--r);padding:18px;margin:12px 0;border:1px solid var(--line);background:var(--card)}
+.verdict .big{display:flex;align-items:center;gap:12px;font-size:clamp(26px,7vw,36px);font-weight:800;letter-spacing:-.02em;line-height:1.1}
+.verdict.v-KUP,.verdict.v-TRZYMAJ{border-color:#1f6b45;background:linear-gradient(160deg,var(--buyd),var(--card) 65%)}
+.verdict.v-KUP .big,.verdict.v-TRZYMAJ .big{color:var(--buy)}
+.verdict.v-SPRZEDAJ{border-color:#7a2430;background:linear-gradient(160deg,var(--selld),var(--card) 65%)}
+.verdict.v-SPRZEDAJ .big{color:var(--sell)}
+.verdict.v-UWAGA,.verdict.v-BLISKO{border-color:#6b5416;background:linear-gradient(160deg,var(--warnd),var(--card) 65%)}
+.verdict.v-UWAGA .big,.verdict.v-BLISKO .big{color:var(--warn)}
+.verdict p{margin:8px 0 0;color:#c9d0da}
+.verdict ul{margin:10px 0 0;padding-left:20px;color:#c9d0da}
+.verdict li{margin:3px 0}
+.plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:14px}
+.plan div{background:rgba(0,0,0,.25);border-radius:12px;padding:10px 12px}
+.plan b{display:block;font-size:18px}
+.plan span{color:var(--mute);font-size:13px}
+
+.fig{position:relative;height:320px;border-radius:var(--r);background:var(--card);border:1px solid var(--line);overflow:hidden;margin:12px 0}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:-4px}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.ranges{display:flex;gap:6px;margin-top:8px}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:12px 0}
+.card h3{margin:0 0 8px;font-size:17px}
+.card p{margin:6px 0;color:#c9d0da}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:10px}
+.stats div{border-left:3px solid var(--line);padding-left:10px}
+.stats b{display:block;font-size:20px}
+.stats span{color:var(--mute);font-size:13px}
+.bars{display:grid;gap:6px;margin-top:8px}
+.bar{display:grid;grid-template-columns:90px minmax(0,1fr) 60px;gap:8px;align-items:center;font-size:14px}
+.bar .tr{height:10px;background:var(--line);border-radius:6px;overflow:hidden}
+.bar .tr i{display:block;height:100%;border-radius:6px}
+.trades{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+.trades td,.trades th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right}
+.trades th{color:var(--mute);font-weight:600;font-size:12.5px}
+.trades td:first-child,.trades th:first-child{text-align:left}
+
+.primary,.ghost,.danger{min-height:48px;border-radius:14px;padding:0 20px;font-weight:700;border:1px solid var(--line)}
+.primary{background:var(--buy);color:#04150c;border-color:var(--buy)}
+.ghost{background:var(--card2)}
+.danger{color:var(--sell)}
+.wide{width:100%;margin-top:8px}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.btnrow>*{flex:1 1 140px}
+
+.pos{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:10px}
+.pos.s-SPRZEDAJ{border-color:var(--sell);box-shadow:0 0 0 1px var(--sell) inset}
+.pos.s-UWAGA{border-color:#6b5416}
+.pos .hd{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.pos .hd b{font-size:19px}
+.pos .pl{font-size:26px;font-weight:700;margin:6px 0}
+.pos ul{margin:8px 0 0;padding-left:20px;color:#c9d0da;font-size:15px}
+.badge{position:absolute;top:4px;right:calc(50% - 22px);background:var(--sell);color:#fff;font-size:11px;font-weight:800;border-radius:99px;padding:1px 6px}
+
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:20px;width:min(440px,92vw)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog h3{margin:0 0 12px}
+label{display:block;font-size:14px;color:var(--mute);margin-bottom:12px}
+input,select{display:block;width:100%;margin-top:5px;min-height:48px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:16px var(--mono)}
+input:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+
+.tabs{position:fixed;bottom:0;left:0;right:0;z-index:6;display:flex;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 6px calc(6px + var(--safe-b))}
+.tabs button{position:relative;flex:1;background:none;border:0;display:grid;justify-items:center;gap:2px;font-size:12px;font-weight:600;color:var(--mute);min-height:52px;border-radius:12px}
+.tabs svg{width:24px;height:24px}
+.tabs button.on{color:var(--ink)}
+.note{font-size:13.5px;color:var(--mute)}
+.info h3{margin-top:22px}
+.info p,.info li{color:#c9d0da}
+.setrow{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.setrow label{flex:1 1 160px;margin:0}
+@media(min-width:900px){body{padding-bottom:30px}.tabs{top:0;bottom:auto;left:auto;right:90px;width:auto;background:none;border:0;backdrop-filter:none;padding-top:calc(8px + var(--safe-t))}.tabs button{flex:none;padding:0 14px;grid-auto-flow:column;gap:8px}.tabs svg{width:20px;height:20px}.badge{right:-4px}}
