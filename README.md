@@ -3,7 +3,7 @@
 PWA, która mówi, kiedy kupić i kiedy sprzedać kryptowaluty dostępne w Revolucie. Sygnały wynikają z backtestu na 28 monetach od 2018 roku, z opłatami Revoluta.
 
 - **KUP**: Bitcoin nad rosnącą średnią 200-dniową, moneta nad swoją 200-dniówką i dzienne zamknięcie na 50-dniowym szczycie.
-- **SPRZEDAJ**: zamknięcie pod stopem kroczącym (szczyt od zakupu minus 3×ATR; stop startowy: zakup minus 2,5×ATR).
+- **SPRZEDAJ**: zamknięcie pod stopem kroczącym (szczyt od zakupu minus 4×ATR; stop startowy: zakup minus 2,5×ATR).
 - Dane: publiczne API Binance (`data-api.binance.vision`), kurs USD/PLN z CoinGecko.
 - `tools/build-stats.mjs`: pełny backtest, zapisuje `stats.json` (co poniedziałek przez GitHub Actions).
 - `serwer/`: serwer na VPS (Node 24, bez bibliotek). Przechowuje pozycje z aplikacji, pozycje sprawdza co minutę, rynek co 5 minut, a wiadomości wysyła na WhatsApp przez Gońca (kanał `sygnal`).

@@ -3,6 +3,7 @@ import fs from 'fs';
 import * as E from '../engine.js';
 import { COINS } from '../coins.js';
 const local = process.argv[2]; // opcjonalnie katalog z zapisanymi danymi
+const FEE = +(process.argv[3] || process.env.FEE || 1.75), OUT = FEE < 1 ? 'stats-x.json' : 'stats.json';
 async function klines(sym) {
   if (local && fs.existsSync(`${local}/${sym}.json`)) return JSON.parse(fs.readFileSync(`${local}/${sym}.json`));
   let out = [], start = 1500000000000;
@@ -15,7 +16,7 @@ async function klines(sym) {
   return out;
 }
 const btc = await klines('BTC'), reg = E.btcRegime(btc);
-const opt = { ...E.DEFAULTS, regimeMap: reg.map, btcMap: reg.close };
+const opt = { ...E.DEFAULTS, feePct: FEE, regimeMap: reg.map, btcMap: reg.close };
 const coins = {}, all = [];
 for (const [sym] of COINS) {
   const d = sym === 'BTC' ? btc : await klines(sym);
@@ -27,8 +28,8 @@ for (const [sym] of COINS) {
 }
 const byYear = {};
 all.filter(t => !t.open).forEach(t => { const y = new Date(t.in).getUTCFullYear(); (byYear[y] ??= []).push(t); });
-const out = { generated: Date.now(), settings: E.DEFAULTS, pool: E.poolStats(all),
+const out = { generated: Date.now(), settings: { ...E.DEFAULTS, feePct: FEE }, pool: E.poolStats(all),
   oos: E.poolStats(all.filter(t => t.in >= Date.UTC(2023, 0, 1))),
   years: Object.fromEntries(Object.entries(byYear).map(([y, a]) => [y, E.poolStats(a)])), coins };
-fs.writeFileSync(new URL('../stats.json', import.meta.url), JSON.stringify(out));
-console.log('stats.json', Object.keys(coins).length, 'monet,', all.length, 'transakcji');
+fs.writeFileSync(new URL('../' + OUT, import.meta.url), JSON.stringify(out));
+console.log(OUT, Object.keys(coins).length, 'monet,', all.length, 'transakcji');

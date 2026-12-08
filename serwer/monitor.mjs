@@ -53,7 +53,7 @@ export async function check(positions, state, { full = true } = {}) {
   for (const p of positions) {
     try {
       const d = cache[p.sym]?.d; if (!d) continue;
-      const r = E.analyze(d, reg, { date: p.date, price: p.priceUsd }), x = r.pos, k = 'pos:' + p.id;
+      const r = E.analyze(d, reg, { date: p.date, price: p.priceUsd }, { ...E.DEFAULTS, feePct: p.feePct ?? 1.75 }), x = r.pos, k = 'pos:' + p.id;
       const prev = state[k];
       if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ', 'sell', `SPRZEDAJ ${p.sym}`,
         `${x.sell ? 'Powód: ' + x.reasons.join('; ') + '.' : 'Cena spadła pod stop ' + pln(x.stop) + '.'}\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nSprzedaj w Revolucie i kliknij „Sprzedałem” w aplikacji.`);

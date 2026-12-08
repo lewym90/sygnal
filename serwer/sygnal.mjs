@@ -47,7 +47,7 @@ function poprawne(lista) {
   const out = [];
   for (const p of lista) {
     if (!p || typeof p.id !== 'string' || p.id.length > 30 || !/^[A-Z0-9]{2,12}$/.test(p.sym) || !(p.priceUsd > 0) || !(p.date > 1.5e12 && p.date < Date.now() + 864e5)) return null;
-    out.push({ id: p.id, sym: p.sym, date: +p.date, priceUsd: +p.priceUsd });
+    out.push({ id: p.id, sym: p.sym, date: +p.date, priceUsd: +p.priceUsd, feePct: p.feePct >= 0 && p.feePct <= 5 ? +p.feePct : 1.75 });
   }
   return out;
 }

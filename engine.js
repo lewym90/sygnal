@@ -6,7 +6,7 @@ export const DEFAULTS = {
   feePct: 1.75,      // opłata Revolut 1.49% + spread, na każdą stronę
   entry: 'donchian', // KUP: zamknięcie dnia na najwyższym poziomie z 50 dni
   dch: 50,
-  atrMult: 3.0,      // trailing stop = najwyższy szczyt od zakupu - 3*ATR
+  atrMult: 4.0,      // trailing stop = najwyższy szczyt od zakupu - 4*ATR (test czułości: 3.5–5 najlepiej)
   initMult: 2.5,     // stop startowy = cena zakupu - 2.5*ATR
   pivot: 3,          // świece z każdej strony do potwierdzenia szczytu/dołka
   minScore: 60,

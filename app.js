@@ -10,7 +10,7 @@ const LS = {
 const st = {
   candles: {}, res: {}, reg: null, rate: LS.get('rate', 3.7), stats: null,
   pos: LS.get('pos', []), hist: LS.get('hist', []), extra: LS.get('extra', []),
-  set: { feePct: 1.75, ...LS.get('settings', {}) }, filter: 'all', range: 180, loadedAt: 0,
+  set: { feePct: 1.75, platform: 'revolut', capital: 0, ...LS.get('settings', {}) }, filter: 'all', range: 180, loadedAt: 0,
 };
 const opt = () => ({ ...E.DEFAULTS, feePct: +st.set.feePct || 1.75 });
 const coinList = () => [...COINS, ...st.extra.map(s => [s, s])];
@@ -47,7 +47,7 @@ async function getRate() {
 async function load() {
   const btn = $('#refresh'); btn.classList.add('spin');
   try {
-    const [rate, stats, btc] = await Promise.all([getRate(), fetch('stats.json').then(r => r.json()).catch(() => null), klines('BTC')]);
+    const [rate, stats, btc] = await Promise.all([getRate(), fetch(st.set.platform === 'x' ? 'stats-x.json' : 'stats.json').then(r => r.json()).catch(() => null), klines('BTC')]);
     st.rate = rate; LS.set('rate', rate); st.stats = stats;
     st.candles.BTC = btc; st.reg = E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined));
     const syms = [...new Set([...coinList().map(c => c[0]), ...st.pos.map(p => p.sym)])].filter(s => s !== 'BTC');
@@ -79,7 +79,7 @@ st.srv = null; // null = nie sprawdzono, true/false
 async function syncPositions() {
   try {
     const r = await fetch(SERWER + '/pozycje', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-sygnal': '1' },
-      body: JSON.stringify(st.pos.map(p => ({ id: p.id, sym: p.sym, date: p.date, priceUsd: p.priceUsd }))) });
+      body: JSON.stringify(st.pos.map(p => ({ id: p.id, sym: p.sym, date: p.date, priceUsd: p.priceUsd, feePct: +st.set.feePct || 1.75 }))) });
     st.srv = r.ok; LS.set('synced', r.ok ? JSON.stringify(st.pos.map(p => p.id)) : '');
   } catch { st.srv = false; LS.set('synced', ''); }
   if (location.hash === '#wallet') renderWallet();
@@ -178,7 +178,7 @@ function verdictHtml(s, r, p) {
   }
   const P = {
     KUP: ['KUP', `Dzień zamknął się na najwyższym poziomie od 50 dni, a cały rynek rośnie. Taki sam sygnał w przeszłości: ${pool ? pct(pool.win, false) : '~35%'} transakcji kończyło się zyskiem, ale zyski były średnio ${pool ? (pool.avgWin / -pool.avgLoss).toFixed(1) : '3'}× większe niż straty.`],
-    BLISKO: ['BLISKO', `Sygnał KUP pojawi się, gdy dzień zamknie się powyżej <b class="num">${pln(r.trigger)}</b>. Brakuje ${pct(r.dist, false)}.`],
+    BLISKO: ['BLISKO', `Sygnał KUP pojawi się, gdy dzień zamknie się powyżej <b class="num">${pln(r.trigger)}</b>. Brakuje ${pct(r.dist, false)}.${st.set.platform === 'x' ? ' Na Revolut X opłaca się kupić od razu, gdy cena przebije ten poziom (przyjdzie „Możliwy KUP”). W testach dawało to lepsze wyniki niż czekanie do 01:00.' : ''}`],
     CZEKAJ: ['CZEKAJ', `Trend jest w porządku, ale brakuje wybicia. Kupuj dopiero po zamknięciu dnia powyżej <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}).`],
     'SŁABA': ['NIE KUPUJ', `Cena jest pod średnią 200-dniową (<span class="num">${pln(r.e200)}</span>), czyli trend tej monety jest spadkowy.`],
     'RYNEK SPADA': ['NIE KUPUJ', 'Bitcoin jest w trendzie spadkowym, a wtedy prawie wszystkie altcoiny spadają razem z nim. Poczekaj na zielony baner na ekranie Rynek.'],
@@ -190,6 +190,7 @@ function verdictHtml(s, r, p) {
       <div><b class="num">~${weeks(hold)}</b><span>typowy czas zyskownej transakcji${cs ? ' na tej monecie' : ''}</span></div>
       <div><b class="num up">${pct(cs?.avgWin ?? pool?.avgWin ?? .5)}</b><span>średni zysk zyskownych</span></div>
       <div><b class="num dn">${pct(cs?.avgLoss ?? pool?.avgLoss ?? -.14)}</b><span>średnia strata nieudanych</span></div>
+      ${st.set.capital ? (() => { const stopD = 1 - r.stopIfBuy / r.closePrice, amt = Math.min(st.set.capital * 0.02 / stopD, st.set.capital / 4); return `<div><b class="num">${Math.round(amt).toLocaleString('pl-PL')} zł</b><span>ile kupić: przy stopie stracisz najwyżej ${Math.round(amt * stopD).toLocaleString('pl-PL')} zł (2% kapitału)</span></div>`; })() : '<div><b>Ile kupić?</b><span>wpisz swój kapitał w „Jak to działa” → Ustawienia</span></div>'}
     </div><p class="note">Nie ma stałej daty sprzedaży: stop idzie w górę za ceną, a aplikacja powie SPRZEDAJ, gdy trend się skończy. Zaznacz zakup, a będę pilnował pozycji.</p>` : ''}
   </div>`;
 }
@@ -209,7 +210,7 @@ function renderCoin(s) {
     <div class="legend"><span><i style="background:var(--blue)"></i>średnia 50 dni</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span><i style="background:var(--buy)"></i>szczyt 50 dni (poziom KUP)</span>${p ? '<span><i style="background:var(--sell)"></i>stop</span>' : ''}</div>
     <div class="ranges">${[90, 180, 365, 900].map(n => `<button class="chip ${st.range === n ? 'on' : ''}" data-range="${n}">${n < 365 ? n + ' dni' : n === 365 ? '1 rok' : 'wszystko'}</button>`).join('')}</div>
     ${cs ? `<div class="card"><h3>Wehikuł czasu: ta strategia na ${esc(s)} od ${new Date(cs.since).getFullYear()}</h3>
-      <p>Każdy sygnał KUP i każde SPRZEDAJ z przeszłości, z opłatą Revoluta ${st.set.feePct}% w obie strony.</p>
+      <p>Każdy sygnał KUP i każde SPRZEDAJ z przeszłości, z opłatą ${st.set.feePct}% przy kupnie i przy sprzedaży (${st.set.platform === 'x' ? 'Revolut X' : 'zwykły Revolut'}).</p>
       <div class="stats">
         <div><b class="num">${cs.n}</b><span>transakcji</span></div>
         <div><b class="num">${pct(cs.win, false)}</b><span>zyskownych</span></div>
@@ -297,7 +298,7 @@ function renderInfo() {
     <h3>Zasada kupna (testowana)</h3>
     <ul><li>Bitcoin jest nad rosnącą średnią 200-dniową, czyli cały rynek jest w hossie.</li><li>Moneta jest nad swoją średnią 200-dniową.</li><li>Dzień zamyka się na najwyższym poziomie od 50 dni (wybicie).</li></ul>
     <h3>Zasada sprzedaży</h3>
-    <ul><li>Stop startowy: cena zakupu minus 2,5× dzienna zmienność (ATR).</li><li>Potem stop idzie w górę: najwyższy szczyt od zakupu minus 3× ATR. Nigdy nie schodzi w dół.</li><li>SPRZEDAJ, gdy dzień zamknie się pod stopem. UWAGA, gdy RSI jest przegrzany, MACD zawraca albo cena jest tuż nad stopem.</li></ul>
+    <ul><li>Stop startowy: cena zakupu minus 2,5× dzienna zmienność (ATR).</li><li>Potem stop idzie w górę: najwyższy szczyt od zakupu minus 4× ATR. Nigdy nie schodzi w dół.</li><li>SPRZEDAJ, gdy dzień zamknie się pod stopem. UWAGA, gdy RSI jest przegrzany, MACD zawraca albo cena jest tuż nad stopem.</li></ul>
     <h3>Dlaczego tak, a nie Fibonacci i świeczki</h3>
     <p>Przetestowałem na historii kilka podejść: punktację z formacji (wyższe szczyty i dołki, odbicia od Fibonacciego 38–62%, przecięcia średnich, MACD, RSI, wolumen), łapanie dołków po wyprzedaniu i wybicia. Formacje i Fibonacci po opłatach Revoluta traciły. Łapanie dołków traciło zawsze. Wybicia z filtrem rynku zarabiały. Formacje zostały w aplikacji jako opis i „siła trendu”, ale o KUP decyduje to, co działało.</p>
     ${P ? `<div class="card"><h3>Wyniki na ${Object.keys(s.coins).length} monetach, ${P.n} transakcji</h3>
@@ -305,11 +306,17 @@ function renderInfo() {
       <p class="note">Od 2023 (dane, na których niczego nie dopasowywałem): ${O.n} transakcji, ${pct(O.win, false)} zyskownych, średnio ${pct(O.avg)} na transakcję.</p>
       <div class="bars">${yrs.map(([y, v]) => `<div class="bar"><span class="num">${y} (${v.n})</span><span class="tr"><i style="width:${(Math.abs(v.avg) / maxAbs * 100).toFixed(0)}%;background:${v.avg >= 0 ? 'var(--buy)' : 'var(--sell)'}"></i></span><span class="num ${cls(v.avg)}">${v.n ? pct(v.avg) : 'z boku'}</span></div>`).join('')}</div>
       <p class="note">Średni wynik transakcji w danym roku. W 2022 (bessa, BTC −65%) filtr rynku nie dał ani jednego sygnału, więc kapitał był bezpieczny. W latach 2025–2026 rynek szedł bokiem i w dół, a strategia traciła po trochu.</p></div>` : ''}
+    <h3>Jak grać, żeby wyszło jak w testach</h3>
+    <ul><li><b>Kupuj na Revolut X, nie w zakładce Krypto.</b> Symulacja portfela od 2023: zwykły Revolut daje około 0–2% rocznie, a Revolut X 20–35% rocznie. Opłata 1,49% plus spread przy każdym ruchu zjada większość zysku.</li>
+      <li><b>Najwyżej 6 pozycji naraz</b>, a każda tak duża, żeby strata na stopie wynosiła około 2% całego kapitału. Aplikacja wyliczy kwotę, gdy podasz kapitał. W testach obniżało to najgorszy spadek portfela z około 50% do około 37%.</li>
+      <li>Na Revolut X kupuj już przy „Możliwym KUP”, nie czekaj do 01:00.</li></ul>
     <h3>Czego się spodziewać</h3>
     <p>Na 3 transakcje zwykle 2 kończą się małą stratą, a 1 dużym zyskiem, który pokrywa resztę z nawiązką. Najważniejsze: <b>trzymaj się sygnałów, także stopu</b>. Kto ucina zyski za wcześnie albo nie sprzedaje na stopie, psuje cały rachunek. Sygnałów jest mało, a w bessie miesiącami nie ma żadnego.</p>
     <h3>Ustawienia</h3>
-    <div class="setrow"><label>Opłata za transakcję w Revolucie, % w każdą stronę<input id="fee" type="number" step="0.01" value="${esc(st.set.feePct)}"></label><button class="ghost" id="saveFee">Zapisz</button></div>
-    <p class="note">Standard i Plus: 1,49% plus spread. Wyższe plany mają niższe opłaty.</p>
+    <div class="setrow"><label>Gdzie kupujesz<select id="plat"><option value="revolut" ${st.set.platform !== 'x' ? 'selected' : ''}>Revolut, zakładka Krypto (1,49% + spread)</option><option value="x" ${st.set.platform === 'x' ? 'selected' : ''}>Revolut X (0–0,09%)</option></select></label>
+      <label>Opłata, % przy każdej transakcji<input id="fee" type="number" step="0.01" value="${esc(st.set.feePct)}"></label></div>
+    <div class="setrow" style="margin-top:12px"><label>Ile masz na krypto w sumie (zł) – do wyliczenia, ile kupić<input id="cap" type="number" inputmode="decimal" value="${esc(st.set.capital || '')}"></label><button class="ghost" id="saveFee">Zapisz</button></div>
+    <p class="note">Revolut X to giełda Revoluta na tym samym koncie, z opłatą 0% przy zleceniu z limitem i 0,09% przy zleceniu natychmiastowym. W testach to największa poprawa wyników.</p>
     <div class="setrow" style="margin-top:12px"><label>Dodaj inną monetę (symbol z Binance, np. TAO)<input id="addSym" autocapitalize="characters"></label><button class="ghost" id="addBtn">Dodaj</button></div>
     ${st.extra.length ? `<p class="note">Dodane: ${st.extra.map(x => `${esc(x)} <button class="chip" data-del="${esc(x)}">usuń</button>`).join(' ')}</p>` : ''}
     <h3 id="bg">Pilnowanie w tle i powiadomienia</h3>
@@ -354,13 +361,17 @@ document.addEventListener('click', async e => {
   else if (t.id === 'refresh') load();
   else if (t.id === 'copyCmd') { try { await navigator.clipboard.writeText('curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash'); t.textContent = 'Skopiowano ✓'; } catch { t.textContent = 'Zaznacz komendę i skopiuj ręcznie'; } }
   else if (t.id === 'resync') { t.textContent = 'Sprawdzam…'; await serverHello(); if (st.srv) await syncPositions(); renderWallet(); }
-  else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; LS.set('settings', st.set); analyzeAll(); t.textContent = 'Zapisano'; }
+  else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; st.set.capital = +$('#cap').value || 0; LS.set('settings', st.set); syncPositions(); load(); t.textContent = 'Zapisano ✓'; }
   else if (t.id === 'addBtn') { const s = $('#addSym').value.trim().toUpperCase().replace(/USDT$/, ''); if (!s) return;
     try { st.candles[s] = await klines(s); st.extra = [...new Set([...st.extra, s])]; LS.set('extra', st.extra); analyzeAll(); renderInfo(); } catch { $('#addSym').value = ''; $('#addSym').placeholder = 'Nie ma pary ' + s + '/USDT'; } }
   else if (t.dataset.del) { st.extra = st.extra.filter(x => x !== t.dataset.del); LS.set('extra', st.extra); delete st.res[t.dataset.del]; renderInfo(); }
   else if (t.id === 'notifBtn') { if (!('Notification' in window)) { t.textContent = 'Ta przeglądarka nie obsługuje powiadomień. Dodaj aplikację do ekranu początkowego.'; return; }
     const p = await Notification.requestPermission(); t.textContent = p === 'granted' ? 'Powiadomienia włączone ✓' : 'Brak zgody na powiadomienia'; if (p === 'granted') notify(); }
   else if (t.id === 'delPos') { st.pos = st.pos.filter(p => p.id !== sellId); LS.set('pos', st.pos); $('#sellDlg').close(); route(); syncPositions(); }
+});
+
+document.addEventListener('change', e => {
+  if (e.target.id === 'plat') { st.set.platform = e.target.value; st.set.feePct = e.target.value === 'x' ? 0.1 : 1.75; LS.set('settings', st.set); $('#fee').value = st.set.feePct; syncPositions(); load(); }
 });
 
 // zakup / sprzedaż
