@@ -1,11 +1,11 @@
-// Logika pilnowania: rynek (Możliwy KUP / KUP / kierunek rynku) i pozycje (Pilnuję / UWAGA / SPRZEDAJ).
+// Logika pilnowania: rynek (KUP od razu przy wybiciu, kierunek rynku) i pozycje (Pilnuję / UWAGA / SPRZEDAJ).
 // Zwraca listę wiadomości; stan (co już wysłano) trzyma obiekt `state`.
 import * as E from '../engine.js';
 import { COINS } from '../coins.js';
 
 const API = 'https://data-api.binance.vision/api/v3';
 export const APP = 'https://lewym90.github.io/sygnal/';
-const IKONY = { sell: '🚨', warn: '⚠️', ok: '✅', money: '💰', buy: '🟢', pre: '👀', up: '📈', down: '📉', market: '🌍' };
+const IKONY = { sell: '🚨', warn: '⚠️', ok: '✅', money: '💰', buy: '🟢', up: '📈', down: '📉', market: '🌍' };
 
 const cache = {}; // sym -> {t, d}
 async function klines(sym) {
@@ -78,16 +78,14 @@ export async function check(positions, state, { full = true } = {}) {
       else if (state['ms:' + p.id]) seen.add('ms:' + p.id);
     } catch (e) { console.warn(p.sym, e.message); }
   }
-  // 2. rynek: Możliwy KUP w ciągu dnia, KUP po zamknięciu dnia
+  // 2. rynek: KUP od razu, gdy cena przebije poziom wybicia
   if (full) {
     if (reg.now) for (const [s, name] of COINS) {
       try {
         if (positions.some(p => p.sym === s)) continue;
         const d = cache[s]?.d; if (!d) continue;
         const r = E.analyze(d, reg, null), live = d[d.length - 1][4];
-        const day = new Date(d[d.length - 1][0]).toISOString().slice(0, 10);
-        if (r.state === 'KUP') send('kup:' + s, day, 'buy', `KUP ${s}`, `${name}: sygnał potwierdzony na zamknięciu dnia.\nCena ${pln(live)}, stop startowy ${pln(r.stopIfBuy)}.\nPo zakupie kliknij „Kupiłem” w aplikacji.`);
-        else if (r.e200 < live && live >= r.trigger) send('pre:' + s, day, 'pre', `Możliwy KUP ${s}`, `${name} jest teraz nad poziomem wybicia ${pln(r.trigger)} (cena ${pln(live)}).\nJeśli utrzyma się do 01:00, będzie KUP. Możesz kupić wcześniej, ryzykując, że wybicie się cofnie.`);
+        if (r.state === 'KUP') send('kup:' + s, String(r.day), 'buy', `KUP ${s}`, `${name} przebił najwyższy poziom z 50 dni, a cały rynek rośnie. *Kupuj teraz* (cena ${pln(live)}).\nStop startowy: ${pln(r.stopIfBuy)}. Po zakupie kliknij „Kupiłem” w aplikacji.\nJeśli czytasz to rano, a w aplikacji nadal jest KUP, możesz kupić.`);
       } catch (e) { console.warn(s, e.message); }
     }
     for (const k of Object.keys(state)) if (/^(kup|pre):/.test(k)) seen.add(k);

@@ -157,7 +157,7 @@ function renderMarket() {
       <span class="right"><span class="tag t-${r.state.split(' ')[0]}">${r.state}</span>
         <span class="note num">${r.state === 'BLISKO' || r.state === 'CZEKAJ' ? 'do wybicia ' + pct(r.dist, false) : 'siła ' + r.score}</span></span>
     </button>`).join('') : `<div class="empty">${st.filter === 'KUP' ? 'Dziś nie ma żadnego sygnału KUP. To normalne: strategia kupuje rzadko i tylko w mocnym trendzie.' : 'Brak monet w tej grupie.'}</div>`;
-  $('#updated').textContent = st.loadedAt ? `Dane z Binance, kurs USD/PLN ${st.rate.toFixed(3)}. Odświeżono ${new Date(st.loadedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}. Sygnały liczone na zamknięciu dnia (01:00).` : '';
+  $('#updated').textContent = st.loadedAt ? `Dane z Binance, kurs USD/PLN ${st.rate.toFixed(3)}. Odświeżono ${new Date(st.loadedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}. ` : '';
 }
 
 // ---------- widok: moneta ----------
@@ -177,8 +177,8 @@ function verdictHtml(s, r, p) {
       </div></div>`;
   }
   const P = {
-    KUP: ['KUP', `Dzień zamknął się na najwyższym poziomie od 50 dni, a cały rynek rośnie. Taki sam sygnał w przeszłości: ${pool ? pct(pool.win, false) : '~35%'} transakcji kończyło się zyskiem, ale zyski były średnio ${pool ? (pool.avgWin / -pool.avgLoss).toFixed(1) : '3'}× większe niż straty.`],
-    BLISKO: ['BLISKO', `Sygnał KUP pojawi się, gdy dzień zamknie się powyżej <b class="num">${pln(r.trigger)}</b>. Brakuje ${pct(r.dist, false)}.${st.set.platform === 'x' ? ' Na Revolut X opłaca się kupić od razu, gdy cena przebije ten poziom (przyjdzie „Możliwy KUP”). W testach dawało to lepsze wyniki niż czekanie do 01:00.' : ''}`],
+    KUP: ['KUP', `${r.liveKup ? 'Cena właśnie przebiła najwyższy poziom z 50 dni' : 'Dzień zamknął się na najwyższym poziomie od 50 dni'}, a cały rynek rośnie. Kupuj. Taki sam sygnał w przeszłości: ${pool ? pct(pool.win, false) : '~35%'} transakcji kończyło się zyskiem, ale zyski były średnio ${pool ? (pool.avgWin / -pool.avgLoss).toFixed(1) : '3'}× większe niż straty.`],
+    BLISKO: ['BLISKO', `Sygnał KUP pojawi się, gdy dzień zamknie się powyżej <b class="num">${pln(r.trigger)}</b>. Brakuje ${pct(r.dist, false)}.Gdy cena go przebije, od razu dostaniesz KUP na WhatsAppie.`],
     CZEKAJ: ['CZEKAJ', `Trend jest w porządku, ale brakuje wybicia. Kupuj dopiero po zamknięciu dnia powyżej <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}).`],
     'SŁABA': ['NIE KUPUJ', `Cena jest pod średnią 200-dniową (<span class="num">${pln(r.e200)}</span>), czyli trend tej monety jest spadkowy.`],
     'RYNEK SPADA': ['NIE KUPUJ', 'Bitcoin jest w trendzie spadkowym, a wtedy prawie wszystkie altcoiny spadają razem z nim. Poczekaj na zielony baner na ekranie Rynek.'],
@@ -294,7 +294,7 @@ function renderInfo() {
   const maxAbs = Math.max(...yrs.map(([, v]) => Math.abs(v.avg)), .01);
   $('#v-info').innerHTML = `<div class="info">
     <h2>Co robi Sygnał</h2>
-    <p>Codziennie po zamknięciu świecy dziennej (01:00 czasu polskiego) sprawdzam ${coinList().length} kryptowalut z Revoluta i daję jeden z trzech komunikatów: <b>KUP</b>, <b>TRZYMAJ/UWAGA</b> albo <b>SPRZEDAJ</b>.</p>
+    <p>Przez całą dobę sprawdzam ${coinList().length} kryptowalut z Revoluta i daję jeden z trzech komunikatów: <b>KUP</b>, <b>TRZYMAJ/UWAGA</b> albo <b>SPRZEDAJ</b>.</p>
     <h3>Zasada kupna (testowana)</h3>
     <ul><li>Bitcoin jest nad rosnącą średnią 200-dniową, czyli cały rynek jest w hossie.</li><li>Moneta jest nad swoją średnią 200-dniową.</li><li>Dzień zamyka się na najwyższym poziomie od 50 dni (wybicie).</li></ul>
     <h3>Zasada sprzedaży</h3>
@@ -309,7 +309,7 @@ function renderInfo() {
     <h3>Jak grać, żeby wyszło jak w testach</h3>
     <ul><li><b>Kupuj na Revolut X, nie w zakładce Krypto.</b> Symulacja portfela od 2023: zwykły Revolut daje około 0–2% rocznie, a Revolut X 20–35% rocznie. Opłata 1,49% plus spread przy każdym ruchu zjada większość zysku.</li>
       <li><b>Najwyżej 6 pozycji naraz</b>, a każda tak duża, żeby strata na stopie wynosiła około 2% całego kapitału. Aplikacja wyliczy kwotę, gdy podasz kapitał. W testach obniżało to najgorszy spadek portfela z około 50% do około 37%.</li>
-      <li>Na Revolut X kupuj już przy „Możliwym KUP”, nie czekaj do 01:00.</li></ul>
+</ul>
     <h3>Czego się spodziewać</h3>
     <p>Na 3 transakcje zwykle 2 kończą się małą stratą, a 1 dużym zyskiem, który pokrywa resztę z nawiązką. Najważniejsze: <b>trzymaj się sygnałów, także stopu</b>. Kto ucina zyski za wcześnie albo nie sprzedaje na stopie, psuje cały rachunek. Sygnałów jest mało, a w bessie miesiącami nie ma żadnego.</p>
     <h3>Ustawienia</h3>
@@ -326,7 +326,7 @@ function renderInfo() {
       <p class="num cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</p>
       <button class="ghost wide" id="copyCmd">Kopiuj komendę</button>
       <p class="note">Komenda sama zakłada grupę „Sygnał” w Gońcu. Gońca ani innych aplikacji nie zmienia. Stan serwera: <b>${st.srv === true ? 'działa ✓' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</b></p></div>
-    <p class="note">Co przychodzi: <b>👀 Możliwy KUP</b> (w ciągu dnia, gdy cena przebija poziom wybicia), <b>🟢 KUP</b> (potwierdzony po zamknięciu dnia), <b>✅ Pilnuję</b> (po „Kupiłem”), <b>💰</b> zysk +20/50/100%, <b>⚠️ UWAGA</b>, a potem częściej: ruch ceny o 2% i ostrzeżenie „tuż nad stopem”, na koniec <b>🚨 SPRZEDAJ</b>. Dochodzi jeszcze zmiana kierunku całego rynku.</p>
+    <p class="note">Co przychodzi: <b>🟢 KUP</b> (od razu, gdy cena przebije poziom wybicia), <b>✅ Pilnuję</b> (po „Kupiłem”), <b>💰</b> zysk +20/50/100%, <b>⚠️ UWAGA</b>, a potem częściej: ruch ceny o 2% i ostrzeżenie „tuż nad stopem”, na koniec <b>🚨 SPRZEDAJ</b>. Dochodzi jeszcze zmiana kierunku całego rynku.</p>
     <button class="ghost wide" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia w aplikacji włączone ✓' : 'Włącz też powiadomienia w samej aplikacji'}</button>
     <p class="note" style="margin-top:22px">To narzędzie pokazuje wyniki reguł na historii. Przeszłość nie gwarantuje przyszłości, a krypto potrafi spaść o połowę w kilka tygodni. Wchodź kwotami, których stratę zniesiesz.</p>
   </div>`;

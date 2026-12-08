@@ -273,13 +273,17 @@ export function analyze(candles, reg, pos, opt = DEFAULTS) {
   const sig = entrySignal(S, i, o);
   const regOk = !S.regime || S.regime[i] !== false;
   const dist = hi50 / S.c[i] - 1; // ile brakuje do wybicia
-  if (sig.ok) res.state = 'KUP';
+  // wybicie w trakcie dnia: cena na żywo już nad poziomem KUP (nie trzeba czekać do zamknięcia dnia o 01:00)
+  const liveBreak = !sig.ok && regOk && price >= hi50 && price > S.e200[i] && live[0] > S.t[i];
+  res.liveKup = liveBreak;
+  res.day = liveBreak ? live[0] : S.t[i];
+  if (sig.ok || liveBreak) res.state = 'KUP';
   else if (regOk && S.c[i] > S.e200[i] && dist < 0.05) res.state = 'BLISKO';
   else if (!regOk) res.state = 'RYNEK SPADA';
   else if (S.c[i] < S.e200[i]) res.state = 'SŁABA';
   else res.state = 'CZEKAJ';
   res.trigger = hi50; res.dist = dist; res.regOk = regOk;
-  res.stopIfBuy = S.c[i] - o.initMult * S.atr[i];
+  res.stopIfBuy = (liveBreak ? price : S.c[i]) - o.initMult * S.atr[i];
   return res;
 }
 
