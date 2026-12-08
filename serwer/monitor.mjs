@@ -89,6 +89,14 @@ export async function check(positions, state, { full = true } = {}) {
       } catch (e) { console.warn(s, e.message); }
     }
     for (const k of Object.keys(state)) if (/^(kup|pre):/.test(k)) seen.add(k);
+    // zbliżanie się do odwrócenia: wiadomość, gdy BTC dojdzie na 20%, 10% i 5% od średniej 200-dniowej
+    if (!reg.now) {
+      const liveBtc = cache.BTC.d[cache.BTC.d.length - 1][4], gap = reg.e200 / liveBtc - 1;
+      const lvl = [0.2, 0.1, 0.05].filter(x => gap <= x).pop();
+      if (lvl && (state.gap ?? 1) > lvl) { state.gap = lvl; out('market', `BTC coraz bliżej odwrócenia`, `Do średniej 200-dniowej (${Math.round(reg.e200).toLocaleString('pl-PL')} $) brakuje już tylko ${pc(gap).replace('+', '')}. Cena ${Math.round(liveBtc).toLocaleString('pl-PL')} $.${reg.rising ? '' : ' Średnia musi jeszcze zacząć rosnąć.'}`); }
+      if (gap > 0.3) delete state.gap;
+      seen.add('gap');
+    }
     const first = !('regime' in state);
     send('regime', String(reg.now), 'market', reg.now ? 'Rynek odwrócił się w górę' : 'Rynek w trendzie spadkowym',
       reg.now ? 'Bitcoin wrócił nad rosnącą średnią 200-dniową. Sygnały KUP znowu aktywne.' : 'Bitcoin jest pod średnią 200-dniową. Nie otwieraj nowych pozycji, czekam na odwrócenie.');

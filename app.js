@@ -135,12 +135,12 @@ function renderRegime() {
   const need = g.e200 / g.price - 1;
   if (g.now) {
     el.className = 'regime ok';
-    el.innerHTML = `<h3>Rynek rośnie. Sygnały KUP są aktywne.</h3><p>Bitcoin <span class="num">${pln(g.price)}</span> jest nad rosnącą średnią 200-dniową (<span class="num">${pln(g.e200)}</span>). W takich warunkach strategia zarabiała.</p>`;
+    el.innerHTML = `<button class="linkbtn" data-v="btc">Szczegóły →</button><h3>Rynek rośnie. Sygnały KUP są aktywne.</h3><p>Bitcoin <span class="num">${pln(g.price)}</span> jest nad rosnącą średnią 200-dniową (<span class="num">${pln(g.e200)}</span>). W takich warunkach strategia zarabiała.</p>`;
   } else {
     el.className = 'regime bad';
     const why = g.price < g.e200 ? `Bitcoin (<span class="num">${pln(g.price)}</span>) jest ${pct(1 - g.price / g.e200, false)} pod średnią 200-dniową (<span class="num">${pln(g.e200)}</span>). Żeby ją odzyskać, musi urosnąć o ${pct(need, false)}` : 'Bitcoin jest nad średnią 200-dniową, ale ona wciąż opada';
     const prog = Math.max(0, Math.min(1, g.price / g.e200));
-    el.innerHTML = `<h3>Rynek w trendzie spadkowym. Nie kupuj.</h3><p>${why}. Sygnał KUP wróci, gdy BTC wróci nad tę średnią i ona zacznie rosnąć. Łapanie dołków w takim rynku testowałem: traciło.</p><div class="meter" title="Cena BTC względem średniej 200-dniowej"><i style="width:${(prog * 100).toFixed(0)}%"></i></div>`;
+    el.innerHTML = `<h3>Rynek w trendzie spadkowym. Nie kupuj.</h3><p>${why}. Sygnał KUP wróci, gdy BTC wróci nad tę średnią i ona zacznie rosnąć. Łapanie dołków w takim rynku testowałem: traciło.</p><div class="meter" title="Cena BTC względem średniej 200-dniowej"><i style="width:${(prog * 100).toFixed(0)}%"></i></div><button class="ghost wide" data-v="btc" style="margin-top:12px">Śledź odwrócenie na żywo →</button>`;
   }
 }
 function renderMarket() {
@@ -265,6 +265,79 @@ function drawChart(s, pr, p) {
   ro?.disconnect(); ro = new ResizeObserver(draw); ro.observe(cv);
 }
 
+// ---------- widok: odwrócenie rynku (BTC na żywo) ----------
+let roB;
+function btcModel() {
+  const d = st.candles.BTC; if (!d) return null;
+  const S = E.prepare(d), n = d.length, i = n - 1, price = d[i][4];
+  const e200 = S.e200[i], e200prev = S.e200[i - 20], rising = e200 > e200prev;
+  const pace = (S.c[i] / S.c[i - 28]) ** (7 / 28) - 1; // tempo ostatnich 4 tygodni, na tydzień
+  // symulacja: cena rośnie w stałym tempie g/tydzień, kiedy oba warunki będą spełnione
+  const sim = g => { const e = S.e200.slice(0, n), c = S.c.slice(0, n); const path = [];
+    for (let k = 1; k <= 730; k++) { const p = c[c.length - 1] * (1 + g) ** (1 / 7); const ne = e[e.length - 1] + (p - e[e.length - 1]) * 2 / 201;
+      c.push(p); e.push(ne); path.push([d[i][0] + k * 864e5, p, ne]);
+      if (p > ne && ne > e[e.length - 21]) return { days: k, price: p, path }; }
+    return { days: null, path }; };
+  const scen = [[0.02, '2% tygodniowo'], [0.01, '1% tygodniowo'], [0.005, '0,5% tygodniowo']].map(([g, l]) => ({ g, l, ...sim(g) }));
+  const paceSim = pace > 0.001 ? sim(pace) : null;
+  // poprzednie okresy spadków (do tabeli)
+  const on = S.t.map((t, k) => k > 220 && S.c[k] > S.e200[k] && S.e200[k] > S.e200[k - 20]);
+  let since = null; for (let k = i; k > 220; k--) { if (on[k]) break; since = k; }
+  return { S, n, i, price, e200, rising, pace, scen, paceSim, on, since, gap: e200 / price - 1, slope: (e200 / S.e200[i - 7] - 1) };
+}
+function renderBtc() {
+  const v = $('#v-btc'); const M = btcModel();
+  if (!M) { v.innerHTML = '<div class="loading">Ładuję Bitcoina…</div>'; return; }
+  const ok1 = M.price > M.e200, ok2 = M.rising, now = ok1 && ok2;
+  const sinceDays = M.since ? M.i - M.since : 0;
+  const dfmt = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' });
+  v.innerHTML = `<button class="back" data-back>← Rynek</button>
+    <div class="hero"><div><h1>Odwrócenie rynku</h1><span class="note">Bitcoin na żywo · odświeżanie co 30 s</span></div>
+      <div style="text-align:right"><div class="price num">${pln(M.price)}</div><span class="num">${Math.round(M.price).toLocaleString('pl-PL')} $</span></div></div>
+    <div class="verdict v-${now ? 'KUP' : 'x'}"><div class="big">${now ? 'Rynek rośnie' : 'Jeszcze nie'}</div>
+      <p>${now ? 'Oba warunki są spełnione, sygnały KUP są aktywne.' : `Trend spadkowy trwa od ${sinceDays} dni. KUP wróci, gdy spełnią się oba warunki:`}</p>
+      <ul class="checks"><li class="${ok1 ? 'yes' : 'no'}">${ok1 ? '✓' : '✗'} Bitcoin nad średnią 200-dniową (<span class="num">${Math.round(M.e200).toLocaleString('pl-PL')} $</span>)${ok1 ? '' : `: brakuje <b class="num">${pct(M.gap, false)}</b>`}</li>
+        <li class="${ok2 ? 'yes' : 'no'}">${ok2 ? '✓' : '✗'} Średnia 200-dniowa rośnie${ok2 ? '' : ` (teraz spada o ${pct(-M.slope, false)} tygodniowo)`}</li></ul>
+      <div class="meter big2"><i style="width:${Math.min(100, M.price / M.e200 * 100).toFixed(1)}%"></i><span>${(M.price / M.e200 * 100).toFixed(0)}% drogi do średniej</span></div></div>
+    <div class="fig"><canvas id="btcChart"></canvas></div>
+    <div class="legend"><span><i style="background:var(--ink)"></i>BTC</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span><i style="background:var(--buy)"></i>scenariusze wzrostu</span></div>
+    ${now ? '' : `<div class="card"><h3>Kiedy może wrócić KUP?</h3><p>Jeśli Bitcoin będzie rósł w stałym tempie:</p>
+      <table class="trades"><thead><tr><th>Tempo</th><th>Za ile</th><th>Kiedy</th><th>Cena BTC</th></tr></thead><tbody>
+      ${M.scen.map(x => `<tr><td>${x.l}</td><td class="num">${x.days ? weeks(x.days) : '> 2 lata'}</td><td>${x.days ? dfmt(x.path[x.days - 1][0]) : '–'}</td><td class="num">${x.days ? Math.round(x.price / 1000) + ' tys. $' : '–'}</td></tr>`).join('')}
+      </tbody></table>
+      <p class="note">Tempo z ostatnich 4 tygodni: <b class="num ${cls(M.pace)}">${pct(M.pace)}</b> tygodniowo${M.paceSim?.days ? `. Gdyby się utrzymało, KUP wróciłby za około <b>${weeks(M.paceSim.days)}</b> (${dfmt(M.paceSim.path[M.paceSim.days - 1][0])})` : '. W tym tempie KUP nie wróci'}.</p>
+      <p class="note">Historycznie zwykłe korekty kończyły się po 1–3 miesiącach, a prawdziwe bessy (2018, 2022, 2025–26) trwały 10–14 miesięcy. Gdy warunki się spełnią, dostaniesz wiadomość na WhatsAppie.</p></div>`}`;
+  const cv = $('#btcChart');
+  const draw = () => {
+    const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1; cv.width = W * dpr; cv.height = H * dpr;
+    const g = cv.getContext('2d'); g.scale(dpr, dpr);
+    const back = 365, from = M.n - back, S = M.S;
+    const fut = now ? [] : M.scen.map(x => x.path.slice(0, (x.days || 240) + 10));
+    const horizon = now ? 0 : Math.max(...fut.map(p => p.length));
+    const N = back + horizon;
+    let lo = Infinity, hi = -Infinity;
+    for (let k = from; k < M.n; k++) { lo = Math.min(lo, S.c[k], S.e200[k]); hi = Math.max(hi, S.c[k], S.e200[k]); }
+    fut.forEach(p => p.forEach(([, a, b]) => { hi = Math.max(hi, a, b); lo = Math.min(lo, a, b); }));
+    lo *= 0.95; hi *= 1.03;
+    const pad = { l: 8, r: 58, t: 12, b: 22 };
+    const x = k => pad.l + k * (W - pad.l - pad.r) / N, y = v => pad.t + (Math.log(hi) - Math.log(v)) / (Math.log(hi) - Math.log(lo)) * (H - pad.t - pad.b);
+    g.font = '11px JetBrains Mono, monospace'; g.fillStyle = '#8b94a3'; g.strokeStyle = '#262c36'; g.lineWidth = 1;
+    for (let q = 0; q <= 4; q++) { const v2 = Math.exp(Math.log(lo) + (Math.log(hi) - Math.log(lo)) * q / 4); g.beginPath(); g.moveTo(pad.l, y(v2)); g.lineTo(W - pad.r, y(v2)); g.stroke(); g.fillText(Math.round(v2 / 1000) + 'k $', W - pad.r + 6, y(v2) + 4); }
+    // tło: okresy trendu wzrostowego
+    for (let k = from; k < M.n; k++) if (M.on[k]) { g.fillStyle = 'rgba(46,230,138,.07)'; g.fillRect(x(k - from), pad.t, x(1) - x(0) + .5, H - pad.t - pad.b); }
+    const xNow = x(back - 1); g.strokeStyle = '#3a414d'; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(xNow, pad.t); g.lineTo(xNow, H - pad.b); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#8b94a3'; g.fillText('dziś', xNow - 30, H - 6);
+    const line = (pts, col, w = 2, dash = []) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); pts.forEach(([k, v2], j) => j ? g.lineTo(x(k), y(v2)) : g.moveTo(x(k), y(v2))); g.stroke(); g.setLineDash([]); };
+    const hist = []; const em = []; for (let k = from; k < M.n; k++) { hist.push([k - from, S.c[k]]); em.push([k - from, S.e200[k]]); }
+    line(em, '#ffc043', 2); line(hist, '#eef1f5', 2);
+    fut.forEach((p, j) => { const al = [.9, .6, .35][j];
+      line(p.map(([, a], k) => [back + k, a]), `rgba(46,230,138,${al})`, 1.6, [5, 4]); line(p.map(([, , b], k) => [back + k, b]), `rgba(255,192,67,${al})`, 1.2, [2, 4]);
+      const sc = M.scen[j]; if (sc.days) { const k = back + sc.days - 1; g.fillStyle = `rgba(46,230,138,${al})`; g.beginPath(); g.arc(x(k), y(sc.price), 4.5, 0, 7); g.fill(); } });
+    g.fillStyle = '#eef1f5'; g.beginPath(); g.arc(xNow, y(M.price), 5, 0, 7); g.fill();
+  };
+  roB?.disconnect(); roB = new ResizeObserver(draw); roB.observe(cv);
+}
+
 // ---------- widok: portfel ----------
 function renderWallet() {
   const sells = [];
@@ -336,13 +409,14 @@ function renderInfo() {
 function route(soft) {
   if (soft && location.hash === '#info') return;
   const h = location.hash.slice(1);
-  const v = h.startsWith('coin-') ? 'coin' : ['wallet', 'info'].includes(h) ? h : 'market';
+  const v = h.startsWith('coin-') ? 'coin' : ['wallet', 'info', 'btc'].includes(h) ? h : 'market';
   document.querySelectorAll('.view').forEach(el => el.hidden = el.id !== 'v-' + v);
-  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === (v === 'coin' ? 'market' : v)));
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === (v === 'coin' || v === 'btc' ? 'market' : v)));
   if (v === 'market') renderMarket();
   if (v === 'coin') renderCoin(h.slice(5));
   if (v === 'wallet') renderWallet();
   if (v === 'info') renderInfo();
+  if (v === 'btc') renderBtc();
   if (v !== 'coin') ro?.disconnect();
   if (st.loadedAt) renderWallet();
 }
