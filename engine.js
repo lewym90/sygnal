@@ -194,12 +194,14 @@ export function exitCheck(S, i, pos, opt = DEFAULTS) {
   if (opt.exitStruct !== false && L.length && L[L.length - 1].conf > pos.entryIdx && c < L[L.length - 1].p) { sell = true; reasons.push('przebity ostatni wyższy dołek – struktura się łamie'); }
   if (opt.timeDays && i - pos.entryIdx >= opt.timeDays && c <= pos.entryPrice) { sell = true; reasons.push(`od ${i - pos.entryIdx} dni pozycja stoi w miejscu albo traci – lepiej uwolnić pieniądze`); }
   if (opt.exitRegime && S.regime && S.regime[i] === false) { sell = true; reasons.push('Bitcoin wypadł z trendu wzrostowego – cały rynek słabnie'); }
+  // UWAGA tylko wtedy, gdy cena jest blisko stopu; RSI i MACD to sama informacja (nie testowane jako sygnał, więc nie zmieniają stanu)
+  const notes = [];
   if (!sell) {
-    if (S.rsi[i] > 78) { warn = true; reasons.push(`RSI ${S.rsi[i].toFixed(0)} – mocne wykupienie, rozważ realizację części zysku`); }
-    if (S.macd.hist[i] < 0 && S.macd.hist[i - 1] >= 0) { warn = true; reasons.push('MACD zawraca w dół – momentum słabnie'); }
     if ((c - effStop) / c < 0.03) { warn = true; reasons.push('cena tuż nad stopem'); }
+    if (S.rsi[i] > 78) notes.push(`RSI ${S.rsi[i].toFixed(0)} – rynek mocno rozgrzany, możliwe ostre wahania`);
+    if (S.macd.hist[i] < 0 && S.macd.hist[i - 1] >= 0) notes.push('MACD zawraca w dół – momentum słabnie');
   }
-  return { sell, warn, stop: effStop, peak, reasons };
+  return { sell, warn, stop: effStop, peak, reasons, notes };
 }
 // Godzina decyzji po zamknięciu dnia pod stopem: 9:00 czasu polskiego (test na danych 4h: najlepiej od 2023)
 export const DECISION_HOUR = 9;
@@ -272,7 +274,7 @@ export function analyze(candles, reg, pos, opt = DEFAULTS) {
     // odtwórz pozycję od dnia zakupu; świeca dnia zakupu liczy się tylko zamknięciem (szczyt mógł być przed zakupem)
     const idx = S.t.findIndex(t => t + 864e5 > pos.date); // -1 = kupione dziś (po ostatnim zamknięciu)
     const p = { entryIdx: idx < 0 ? i + 1 : idx, entryPrice: pos.price, entryAtr: S.atr[Math.max((idx < 0 ? i + 1 : idx) - 1, 0)] || S.atr[i], peak: pos.price };
-    let x = { sell: false, warn: false, stop: pos.price - o.initMult * p.entryAtr, peak: pos.price, reasons: [] };
+    let x = { sell: false, warn: false, stop: pos.price - o.initMult * p.entryAtr, peak: pos.price, reasons: [], notes: [] };
     if (idx >= 0) for (let j = idx; j <= i; j++) {
       const save = S.h[j]; if (j === idx) S.h[j] = Math.max(S.c[j], pos.price);
       x = exitCheck(S, j, p, o); S.h[j] = save; p.peak = x.peak;
@@ -296,7 +298,7 @@ export function analyze(candles, reg, pos, opt = DEFAULTS) {
       }
     }
     res.pos = { ...x, pl: (price * (1 - f)) / (pos.price * (1 + f)) - 1, plGross: price / pos.price - 1,
-      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: below, phase, decT, closeDay: S.t[i], state };
+      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: below, phase, decT, closeDay: S.t[i], stopBased, state };
     const godz = `${DECISION_HOUR}:00`;
     if (phase === 'noc') res.pos.reasons = [stopBased ? `dzień zamknął się pod stopem. Decyzja o ${godz} – w nocy nic nie rób` : `${x.reasons.join('; ')}. Sprzedaj po ${godz}`];
     else if (phase === 'trzymaj') res.pos.reasons = [`dzień zamknął się pod stopem, ale o ${godz} cena była z powrotem nad stopem – trzymasz dalej`].concat(below ? ['teraz znów pod stopem – liczy się dzisiejsze zamknięcie (01:00)'] : []);

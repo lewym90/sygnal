@@ -18,9 +18,13 @@ async function klines(sym) {
 }
 // świeże ceny co minutę: podmienia zamknięcie bieżącej świecy
 async function livePrices(syms) {
-  const r = await fetch(`${API}/ticker/price?symbols=${encodeURIComponent(JSON.stringify(syms.map(s => s + 'USDT')))}`);
-  if (!r.ok) return;
-  for (const { symbol, price } of await r.json()) {
+  let list = [];
+  try {
+    const r = await fetch(`${API}/ticker/price?symbols=${encodeURIComponent(JSON.stringify(syms.map(s => s + 'USDT')))}`);
+    if (r.ok) list = await r.json();
+    else for (const s of syms) { try { const q = await fetch(`${API}/ticker/price?symbol=${s}USDT`); if (q.ok) list.push(await q.json()); } catch {} }
+  } catch { return; }
+  for (const { symbol, price } of list) {
     const d = cache[symbol.replace(/USDT$/, '')]?.d; const last = d?.[d.length - 1]; if (!last) continue;
     const v = +price;
     if (last[0] + 864e5 <= Date.now()) { d.push([last[0] + 864e5, v, v, v, v, 0]); continue; } // nowy dzień: nie nadpisuj zamkniętej świecy
@@ -58,15 +62,16 @@ export async function check(positions, state, { full = true } = {}) {
   // 1. pozycje
   for (const p of positions) {
     try {
-      const d = cache[p.sym]?.d; if (!d) continue;
+      const d = cache[p.sym]?.d; if (!d || d.length < 250) continue;
       const o = { ...E.DEFAULTS, feePct: p.feePct ?? 1.75 }, dk = 'dec:' + p.id;
       let r = E.analyze(d, reg, { date: p.date, price: p.priceUsd, decision: state[dk] }, o);
       if (r.pos.phase === 'czekam') { const dp = await priceAt(p.sym, r.pos.decT); if (dp) { state[dk] = { t: r.pos.decT, price: dp }; r = E.analyze(d, reg, { date: p.date, price: p.priceUsd, decision: state[dk] }, o); } }
       if (state[dk]) seen.add(dk);
       const x = r.pos, k = 'pos:' + p.id, day = new Date(x.closeDay).toISOString().slice(0, 10);
       const prev = state[k];
-      if (x.phase === 'noc') send(k, 'NOC:' + day, 'warn', `${p.sym}: dzień zamknął się pod stopem`,
-        `Nic nie rób w nocy. *O 9:00 napiszę jasno: sprzedać czy trzymać.*\nTeraz ${pln(r.price)}, stop ${pln(x.stop)}, wynik ${pc(x.pl)}.`);
+      if (x.phase === 'noc') send(k, 'NOC:' + day, 'warn', x.stopBased ? `${p.sym}: dzień zamknął się pod stopem` : `${p.sym}: do sprzedaży rano`,
+        x.stopBased ? `Nic nie rób w nocy. *O 9:00 napiszę jasno: sprzedać czy trzymać.*\nTeraz ${pln(r.price)}, stop ${pln(x.stop)}, wynik ${pc(x.pl)}.`
+          : `${x.reasons.join('; ')}.\nNic nie rób w nocy, o 9:00 przypomnę o sprzedaży.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}.`);
       else if (x.phase === 'trzymaj' && !x.liveBelowStop) send(k, 'TRZYMAJ9:' + day, 'ok', `${p.sym}: TRZYMAJ`,
         `O 9:00 cena była z powrotem nad stopem, więc trzymasz dalej.\nTeraz ${pln(r.price)}, stop ${pln(x.stop)}, wynik ${pc(x.pl)}.`);
       else if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ:' + day, 'sell', `SPRZEDAJ ${p.sym} teraz`,
@@ -88,19 +93,22 @@ export async function check(positions, state, { full = true } = {}) {
       }
       if (x.state !== 'UWAGA') delete state['upd:' + p.id];
       if (r.price / x.stop - 1 >= 0.03) delete state['near:' + p.id]; else if (state['near:' + p.id]) seen.add('near:' + p.id);
-      const ms = [0.2, 0.5, 1, 2].filter(m => x.plGross >= m).pop();
-      if (ms) send('ms:' + p.id, String(ms), 'money', `${p.sym} ${pc(x.plGross)}`, `Zysk przekroczył ${pc(ms)}. Stop podciągnięty do ${pln(x.stop)}, więc większości zysku już nie oddasz.`);
-      else if (state['ms:' + p.id]) seen.add('ms:' + p.id);
+      const ms = [0.2, 0.5, 1, 2, 3, 5].filter(m => x.plGross >= m).pop();
+      if (ms && ms > (+state['ms:' + p.id] || 0)) send('ms:' + p.id, String(ms), 'money', `${p.sym} ${pc(x.plGross)}`, `Zysk przekroczył ${pc(ms)}. Trzymaj dalej.\nStop jest teraz na ${pln(x.stop)}: sprzedaż na nim dałaby wynik ${pc((x.stop / p.priceUsd) * (1 - (p.feePct ?? 1.75) / 100) / (1 + (p.feePct ?? 1.75) / 100) - 1)}.`);
+      if (state['ms:' + p.id]) seen.add('ms:' + p.id);
     } catch (e) { console.warn(p.sym, e.message); }
   }
   // 2. rynek: KUP od razu, gdy cena przebije poziom wybicia
   if (full) {
-    if (reg.now) for (const [s, name] of COINS) {
+    // test portfela zakładał najwyżej 6 pozycji naraz: przy 6 otwartych nowe KUP nie przychodzą
+    if (reg.now && positions.length < 6) for (const [s, name] of COINS) {
       try {
         if (positions.some(p => p.sym === s)) continue;
-        const d = cache[s]?.d; if (!d) continue;
+        const d = cache[s]?.d; if (!d || d.length < 250) continue;
         const r = E.analyze(d, reg, null), live = d[d.length - 1][4];
-        if (r.state === 'KUP') send('kup:' + s, String(r.day), 'buy', `KUP ${s}`, `${name} przebił najwyższy poziom z 50 dni, a cały rynek rośnie. *Kupuj teraz* (cena ${pln(live)}).\nStop startowy: ${pln(r.stopIfBuy)}. Po zakupie kliknij „Kupiłem” w aplikacji.\nJeśli czytasz to rano, a w aplikacji nadal jest KUP, możesz kupić.`);
+        // ta sama moneta najwyżej raz na 10 dni (trend trwa, nie przypominaj codziennie)
+        const lastKup = +state['kup:' + s] || 0;
+        if (r.state === 'KUP' && r.day - lastKup >= 10 * 864e5) send('kup:' + s, String(r.day), 'buy', `KUP ${s}`, `${name} przebił najwyższy poziom z 50 dni, a cały rynek rośnie. *Kupuj teraz* (cena ${pln(live)}).\nStop startowy: ${pln(r.stopIfBuy)}. Ile kupić, pokaże aplikacja. Masz pozycji: ${positions.length}/6.\nPo zakupie kliknij „Kupiłem” w aplikacji.\nJeśli czytasz to rano, a w aplikacji nadal jest KUP, możesz kupić.`);
       } catch (e) { console.warn(s, e.message); }
     }
     for (const k of Object.keys(state)) if (/^(kup|pre):/.test(k)) seen.add(k);
@@ -108,7 +116,9 @@ export async function check(positions, state, { full = true } = {}) {
     if (!reg.now) {
       const liveBtc = cache.BTC.d[cache.BTC.d.length - 1][4], gap = reg.e200 / liveBtc - 1;
       const lvl = [0.2, 0.1, 0.05].filter(x => gap <= x).pop();
-      if (lvl && (state.gap ?? 1) > lvl) { state.gap = lvl; out('market', `BTC coraz bliżej odwrócenia`, `Do średniej 200-dniowej (${Math.round(reg.e200).toLocaleString('pl-PL')} $) brakuje już tylko ${pc(gap).replace('+', '')}. Cena ${Math.round(liveBtc).toLocaleString('pl-PL')} $.${reg.rising ? '' : ' Średnia musi jeszcze zacząć rosnąć.'}`); }
+      if (lvl && (state.gap ?? 1) > lvl) { state.gap = lvl; out('market', `BTC coraz bliżej odwrócenia`, gap > 0
+        ? `Do średniej 200-dniowej (${Math.round(reg.e200).toLocaleString('pl-PL')} $) brakuje już tylko ${pc(gap).replace('+', '')}. Cena ${Math.round(liveBtc).toLocaleString('pl-PL')} $.${reg.rising ? '' : ' Potem średnia musi jeszcze zacząć rosnąć.'}`
+        : `Bitcoin (${Math.round(liveBtc).toLocaleString('pl-PL')} $) jest już nad średnią 200-dniową. Brakuje tylko, żeby średnia zaczęła rosnąć.`); }
       if (gap > 0.3) delete state.gap;
       seen.add('gap');
     }
