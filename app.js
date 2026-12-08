@@ -74,6 +74,34 @@ function posRes(p) {
   return E.analyze(d, st.reg, { date: p.date, price: p.priceUsd }, opt());
 }
 
+// ---------- pilnowanie w tle: zapis pozycji do repo (GitHub Actions czyta je co 10 min) ----------
+const REPO = 'lewym90/sygnal';
+async function syncPositions() {
+  const tok = LS.get('ghToken', ''); if (!tok) return 'off';
+  const url = `https://api.github.com/repos/${REPO}/contents/positions.json`;
+  const h = { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' };
+  try {
+    const cur = await fetch(url, { headers: h }); const sha = cur.ok ? (await cur.json()).sha : undefined;
+    const body = JSON.stringify(st.pos.map(p => ({ id: p.id, sym: p.sym, date: p.date, priceUsd: p.priceUsd })), null, 1);
+    const r = await fetch(url, { method: 'PUT', headers: h, body: JSON.stringify({ message: 'Pozycje: ' + (st.pos.map(p => p.sym).join(', ') || 'brak'), content: btoa(unescape(encodeURIComponent(body))), sha }) });
+    LS.set('syncOk', r.ok ? Date.now() : 0); return r.ok ? 'ok' : 'err:' + r.status;
+  } catch (e) { LS.set('syncOk', 0); return 'err'; }
+}
+
+// ---------- ceny na żywo co 30 s ----------
+async function liveTick() {
+  if (document.visibilityState !== 'visible' || !st.loadedAt || document.querySelector('dialog[open]')) return;
+  try {
+    const syms = Object.keys(st.candles);
+    const r = await fetch(`${API}/ticker/price?symbols=${encodeURIComponent(JSON.stringify(syms.map(s => s + 'USDT')))}`);
+    for (const { symbol, price } of await r.json()) {
+      const d = st.candles[symbol.replace(/USDT$/, '')]; const last = d?.[d.length - 1]; if (!last) continue;
+      const v = +price; last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
+    }
+    analyzeAll(); notify(); route(true);
+  } catch {}
+}
+
 // ---------- powiadomienia ----------
 async function notify() {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
@@ -232,7 +260,9 @@ function drawChart(s, pr, p) {
 // ---------- widok: portfel ----------
 function renderWallet() {
   const sells = [];
-  $('#positions').innerHTML = st.pos.length ? st.pos.map(p => {
+  const bg = LS.get('ghToken', '') ? (LS.get('syncOk', 0) ? '<p class="note bgok">● Pilnowanie w tle włączone: powiadomię Cię przez ntfy, nawet gdy aplikacja jest zamknięta.</p>' : '<p class="note bgerr">Nie udało się wysłać pozycji do pilnowania w tle. <button class="chip" id="resync">Spróbuj ponownie</button></p>')
+    : '<div class="card warnc"><h3>Pozycje są pilnowane tylko przy otwartej aplikacji</h3><p>Żeby dostać SPRZEDAJ na telefon także przy zamkniętej aplikacji, włącz pilnowanie w tle (jednorazowo, 3 minuty).</p><button class="primary wide" data-v="info" data-go="bg">Włącz pilnowanie w tle</button></div>';
+  $('#positions').innerHTML = (st.pos.length ? bg : '') + (st.pos.length ? st.pos.map(p => {
     const r = posRes(p);
     if (!r) return `<div class="pos"><div class="hd"><b>${esc(p.sym)}</b><span class="note">ładuję…</span></div></div>`;
     const x = r.pos; if (x.state === 'SPRZEDAJ') sells.push(p.sym);
@@ -242,7 +272,7 @@ function renderWallet() {
       <div class="note">kupione ${dateStr(p.date)} po ${pln(p.priceUsd)} · teraz ${pln(r.price)} · stop ${pln(x.stop)}</div>
       ${x.reasons.length ? `<ul>${x.reasons.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<ul><li>Trend trwa, stop podąża za ceną.</li></ul>'}
       <div class="btnrow"><button class="ghost" data-sym="${esc(p.sym)}">Wykres i szczegóły</button><button class="ghost" data-sell="${esc(p.id)}">Sprzedałem</button></div></div>`;
-  }).join('') : '<div class="empty">Nie masz zapisanych pozycji. Gdy kupisz coś w Revolucie, otwórz monetę i naciśnij „Kupiłem”. Od tej chwili pilnuję momentu sprzedaży.</div>';
+  }).join('') : '<div class="empty">Nie masz zapisanych pozycji. Gdy kupisz coś w Revolucie, otwórz monetę i naciśnij „Kupiłem”. Od tej chwili pilnuję momentu sprzedaży.</div>');
   const b = $('#badge'); b.hidden = !sells.length; b.textContent = sells.length;
   const tot = st.hist.reduce((a, h) => a + (h.amountPln ? h.amountPln * h.ret : 0), 0);
   $('#history').innerHTML = st.hist.length ? `<table class="trades"><thead><tr><th>Moneta</th><th>Kupione</th><th>Sprzedane</th><th>Wynik</th></tr></thead><tbody>${st.hist.slice().reverse().map(h => `<tr><td>${esc(h.sym)}</td><td>${dateStr(h.date)}</td><td>${dateStr(h.sold)}</td><td class="num ${cls(h.ret)}">${pct(h.ret)}</td></tr>`).join('')}</tbody></table>${tot ? `<p class="note">Łącznie: <b class="num ${cls(tot)}">${tot.toLocaleString('pl-PL', { maximumFractionDigits: 0 })} zł</b></p>` : ''}` : '<div class="empty">Jeszcze nic nie sprzedałeś.</div>';
@@ -275,20 +305,30 @@ function renderInfo() {
     <p class="note">Standard i Plus: 1,49% plus spread. Wyższe plany mają niższe opłaty.</p>
     <div class="setrow" style="margin-top:12px"><label>Dodaj inną monetę (symbol z Binance, np. TAO)<input id="addSym" autocapitalize="characters"></label><button class="ghost" id="addBtn">Dodaj</button></div>
     ${st.extra.length ? `<p class="note">Dodane: ${st.extra.map(x => `${esc(x)} <button class="chip" data-del="${esc(x)}">usuń</button>`).join(' ')}</p>` : ''}
-    <h3>Powiadomienia</h3>
-    <p class="note">Telefon dostaje powiadomienie, gdy pojawi się KUP albo któraś z Twoich pozycji dostanie UWAGA lub SPRZEDAJ. Działa, gdy aplikacja jest otwarta albo gdy ją otworzysz (na iPhonie musi być dodana do ekranu początkowego).</p>
-    <div class="card"><h3>Powiadomienia w tle (bez otwierania aplikacji)</h3>
-      <p>Codziennie o 01:17 serwer GitHuba sprawdza rynek i wysyła push przez darmową aplikację <b>ntfy</b>, gdy pojawi się KUP albo rynek zmieni kierunek.</p>
-      <ol><li>Zainstaluj „ntfy” z App Store albo Google Play.</li><li>Dodaj subskrypcję tematu: <b class="num" id="topic">${esc(st.cfg?.ntfyTopic || '…')}</b></li></ol>
-      <button class="ghost wide" id="copyTopic">Kopiuj nazwę tematu</button>
-      <p class="note">Sygnały SPRZEDAJ dla Twoich pozycji pokazuje sama aplikacja, bo Twój portfel zostaje tylko na telefonie. Zajrzyj do niej raz dziennie.</p></div>
-    <button class="ghost wide" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia włączone ✓' : 'Włącz powiadomienia'}</button>
+    <h3 id="bg">Pilnowanie w tle i powiadomienia</h3>
+    <p>Gdy aplikacja jest otwarta, ceny odświeżają się co 30 sekund. Żeby telefon dostawał powiadomienia także przy zamkniętej aplikacji, serwer GitHuba co około 10 minut sprawdza Twoje pozycje i rynek, a powiadomienie przychodzi przez darmową aplikację <b>ntfy</b>. Jednorazowa konfiguracja:</p>
+    <div class="card"><h3>Krok 1. Aplikacja ntfy</h3>
+      <ol><li>Zainstaluj „ntfy” z App Store.</li><li>Otwórz ją, naciśnij <b>+</b> i wklej nazwę tematu: <b class="num">${esc(st.cfg?.ntfyTopic || '…')}</b></li><li>Zezwól na powiadomienia.</li></ol>
+      <button class="ghost wide" id="copyTopic">Kopiuj nazwę tematu</button></div>
+    <div class="card"><h3>Krok 2. Klucz do zapisu pozycji</h3>
+      <p>Po kliknięciu „Kupiłem” aplikacja zapisuje pozycję w repozytorium sygnal, a serwer ją stamtąd czyta. Potrzebny jest do tego klucz (token):</p>
+      <ol><li>Otwórz <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
+        <li>Token name: <b>sygnal</b>, Expiration: <b>1 year</b> (albo dłużej).</li>
+        <li>Repository access: <b>Only select repositories</b> i wybierz <b>sygnal</b>.</li>
+        <li>Permissions → Repository permissions → <b>Contents: Read and write</b>.</li>
+        <li><b>Generate token</b>, skopiuj go i wklej poniżej.</li></ol>
+      <div class="setrow"><label>Token (zaczyna się od github_pat_)<input id="tok" type="password" autocomplete="off" value="${esc(LS.get('ghToken', ''))}"></label><button class="primary" id="saveTok">Zapisz</button></div>
+      <p class="note" id="tokMsg">${LS.get('ghToken', '') ? 'Token zapisany.' : ''}</p>
+      <p class="note">Token zostaje tylko na tym telefonie i daje dostęp wyłącznie do repo sygnal. Do repo trafia moneta, data i cena zakupu, bez kwot.</p></div>
+    <p class="note">Co przychodzi na telefon: <b>SPRZEDAJ</b> (cena spadła pod stop albo trend się skończył), <b>UWAGA</b>, zysk przekroczył +20/50/100%, <b>Możliwy KUP</b> (cena właśnie przebija poziom wybicia), <b>KUP</b> (potwierdzony po zamknięciu dnia) oraz zmiana kierunku całego rynku.</p>
+    <button class="ghost wide" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia w aplikacji włączone ✓' : 'Włącz też powiadomienia w samej aplikacji'}</button>
     <p class="note" style="margin-top:22px">To narzędzie pokazuje wyniki reguł na historii. Przeszłość nie gwarantuje przyszłości, a krypto potrafi spaść o połowę w kilka tygodni. Wchodź kwotami, których stratę zniesiesz.</p>
   </div>`;
 }
 
 // ---------- nawigacja ----------
-function route() {
+function route(soft) {
+  if (soft && location.hash === '#info') return;
   const h = location.hash.slice(1);
   const v = h.startsWith('coin-') ? 'coin' : ['wallet', 'info'].includes(h) ? h : 'market';
   document.querySelectorAll('.view').forEach(el => el.hidden = el.id !== 'v-' + v);
@@ -304,7 +344,7 @@ addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
 
 document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
-  if (t.dataset.v) location.hash = t.dataset.v === 'market' ? '' : t.dataset.v;
+  if (t.dataset.v) { location.hash = t.dataset.v === 'market' ? '' : t.dataset.v; if (t.dataset.go) setTimeout(() => $('#bg')?.scrollIntoView(), 50); }
   else if (t.dataset.sym) location.hash = 'coin-' + t.dataset.sym;
   else if (t.hasAttribute('data-back')) history.length > 1 ? history.back() : (location.hash = '');
   else if (t.dataset.f) { st.filter = t.dataset.f; document.querySelectorAll('.filters .chip').forEach(c => c.classList.toggle('on', c === t)); renderMarket(); }
@@ -313,6 +353,9 @@ document.addEventListener('click', async e => {
   else if (t.dataset.sell) openSell(t.dataset.sell);
   else if (t.hasAttribute('data-close')) t.closest('dialog').close();
   else if (t.id === 'refresh') load();
+  else if (t.id === 'resync') { t.textContent = 'Wysyłam…'; await syncPositions(); renderWallet(); }
+  else if (t.id === 'saveTok') { const v = $('#tok').value.trim(); LS.set('ghToken', v); t.textContent = 'Sprawdzam…'; const r = await syncPositions();
+    $('#tokMsg').textContent = r === 'ok' ? 'Działa ✓ Pozycje wysłane. Od teraz sprawdzam je co ok. 10 minut.' : r === 'off' ? 'Token usunięty.' : 'Nie działa (' + r + '). Sprawdź, czy token ma dostęp do repo sygnal i uprawnienie Contents: Read and write.'; t.textContent = 'Zapisz'; }
   else if (t.id === 'copyTopic') { try { await navigator.clipboard.writeText(st.cfg.ntfyTopic); t.textContent = 'Skopiowano ✓'; } catch { t.textContent = st.cfg?.ntfyTopic; } }
   else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; LS.set('settings', st.set); analyzeAll(); t.textContent = 'Zapisano'; }
   else if (t.id === 'addBtn') { const s = $('#addSym').value.trim().toUpperCase().replace(/USDT$/, ''); if (!s) return;
@@ -320,7 +363,7 @@ document.addEventListener('click', async e => {
   else if (t.dataset.del) { st.extra = st.extra.filter(x => x !== t.dataset.del); LS.set('extra', st.extra); delete st.res[t.dataset.del]; renderInfo(); }
   else if (t.id === 'notifBtn') { if (!('Notification' in window)) { t.textContent = 'Ta przeglądarka nie obsługuje powiadomień. Dodaj aplikację do ekranu początkowego.'; return; }
     const p = await Notification.requestPermission(); t.textContent = p === 'granted' ? 'Powiadomienia włączone ✓' : 'Brak zgody na powiadomienia'; if (p === 'granted') notify(); }
-  else if (t.id === 'delPos') { st.pos = st.pos.filter(p => p.id !== sellId); LS.set('pos', st.pos); $('#sellDlg').close(); route(); }
+  else if (t.id === 'delPos') { st.pos = st.pos.filter(p => p.id !== sellId); LS.set('pos', st.pos); $('#sellDlg').close(); route(); syncPositions(); }
 });
 
 // zakup / sprzedaż
@@ -335,7 +378,7 @@ $('#buyForm').addEventListener('submit', e => {
   e.preventDefault();
   const pricePln = +$('#buyPrice').value, date = new Date($('#buyDate').value).getTime() || Date.now();
   st.pos.push({ id: Date.now().toString(36), sym: buySym, date, pricePln, priceUsd: pricePln / st.rate, amountPln: +$('#buyAmt').value || null });
-  LS.set('pos', st.pos); $('#buyDlg').close(); route();
+  LS.set('pos', st.pos); $('#buyDlg').close(); route(); syncPositions().then(x => x === 'off' && (location.hash = 'wallet'));
 });
 function openSell(id) {
   sellId = id; const p = st.pos.find(x => x.id === id); if (!p) return;
@@ -346,12 +389,13 @@ $('#sellForm').addEventListener('submit', e => {
   e.preventDefault();
   const p = st.pos.find(x => x.id === sellId), f = (+st.set.feePct || 1.75) / 100, sp = +$('#sellPrice').value;
   st.hist.push({ ...p, sold: Date.now(), sellPln: sp, ret: (sp * (1 - f)) / (p.pricePln * (1 + f)) - 1 });
-  st.pos = st.pos.filter(x => x.id !== sellId); LS.set('pos', st.pos); LS.set('hist', st.hist);
+  st.pos = st.pos.filter(x => x.id !== sellId); LS.set('pos', st.pos); LS.set('hist', st.hist); syncPositions();
   $('#sellDlg').close(); route();
 });
 
 // start
 route(); load();
+setInterval(liveTick, 30e3);
 setInterval(() => { if (document.visibilityState === 'visible') load(); }, 10 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - st.loadedAt > 5 * 60e3) load(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

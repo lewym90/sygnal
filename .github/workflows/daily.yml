@@ -1,4 +1,4 @@
-name: Codzienne sygnały
+name: Cotygodniowy backtest
 on:
   schedule:
     - cron: '17 0 * * *'   # po zamknięciu świecy dziennej (00:00 UTC)
@@ -12,8 +12,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Powiadomienia (ntfy)
-        run: node tools/alerts.mjs
       - name: Backtest -> stats.json (w poniedziałki albo ręcznie)
         if: always()
         run: |
