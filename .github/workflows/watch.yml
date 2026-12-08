@@ -1,7 +1,7 @@
 name: Pilnowanie pozycji
 on:
   schedule:
-    - cron: '*/10 * * * *'   # co 10 minut (GitHub czasem opóźnia o kilka minut)
+    - cron: '*/5 * * * *'    # co 5 minut (GitHub czasem opóźnia o kilka minut)
   push:
     paths: ['positions.json'] # od razu po kliknięciu Kupiłem / Sprzedałem
   workflow_dispatch:
@@ -16,6 +16,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node tools/watch.mjs
+        env:
+          GONIEC_URL: ${{ secrets.GONIEC_URL }}
+          GONIEC_KLUCZ: ${{ secrets.GONIEC_KLUCZ }}
       - name: Zapisz stan
         run: |
           git config user.name "sygnal-bot"; git config user.email "sygnal-bot@users.noreply.github.com"

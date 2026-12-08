@@ -27,9 +27,21 @@ for (const p of positions) {
     const r = E.analyze(await get(p.sym), reg, { date: p.date, price: p.priceUsd });
     const x = r.pos, k = 'pos:' + p.id;
     if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ:' + (x.sell ? 'close' : 'live'), `SPRZEDAJ ${p.sym}`,
-      `${x.sell ? 'Dzień zamknął się pod stopem.' : 'Cena spadła pod stop ' + pln(x.stop) + '.'} Teraz ${pln(r.price)}, wynik ${pc(x.pl)} po opłatach. ${x.reasons[0] || ''}`, 5, 'rotating_light');
-    else if (x.state === 'UWAGA') send(k, 'UWAGA', `UWAGA ${p.sym}`, `${x.reasons.join('; ')}. Teraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)}.`, 3, 'warning');
-    else send(k, 'TRZYMAJ', `TRZYMAJ ${p.sym}`, `Wszystko w porządku. Teraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)}.`, 2, 'white_check_mark');
+      `${x.sell ? 'Powód: ' + x.reasons.join('; ') + '.' : 'Cena spadła pod stop ' + pln(x.stop) + '.'} Teraz ${pln(r.price)}, wynik ${pc(x.pl)} po opłatach. Sprzedaj w Revolucie i kliknij „Sprzedałem” w aplikacji.`, 5, 'rotating_light');
+    else if (x.state === 'UWAGA') {
+      send(k, 'UWAGA', `UWAGA ${p.sym}`, `${x.reasons.join('; ')}. Teraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}). Od teraz piszę częściej.`, 4, 'warning');
+      // tryb śledzenia: wiadomość przy ruchu ceny o 2% (najczęściej co 30 min) i gdy cena jest tuż nad stopem
+      const u = state['upd:' + p.id] || { price: r.price, t: Date.now() }; seen.add('upd:' + p.id);
+      const move = r.price / u.price - 1;
+      if (Math.abs(move) >= 0.02 && Date.now() - u.t > 30 * 60e3) {
+        msgs.push({ title: `${p.sym} ${move > 0 ? '▲' : '▼'} ${pc(move)}`, body: `Teraz ${pln(r.price)}, wynik ${pc(x.pl)}. Do stopu ${pln(x.stop)} zostało ${pc(r.price / x.stop - 1)}.`, prio: 3, tags: move > 0 ? 'arrow_up' : 'arrow_down' });
+        state['upd:' + p.id] = { price: r.price, t: Date.now() };
+      } else if (!state['upd:' + p.id]) state['upd:' + p.id] = u;
+      if (r.price / x.stop - 1 < 0.015) send('near:' + p.id, '1', `${p.sym} tuż nad stopem`, `Cena ${pln(r.price)}, stop ${pln(x.stop)}. Przygotuj się do sprzedaży.`, 5, 'rotating_light');
+    }
+    else send(k, 'TRZYMAJ', state[k] === 'UWAGA' ? `${p.sym} wraca do TRZYMAJ` : `Pilnuję ${p.sym}`, `${state[k] === 'UWAGA' ? 'Zagrożenie minęło, trend trwa.' : 'Pozycja przyjęta, sprawdzam ją co kilka minut.'} Teraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)}.`, 2, 'white_check_mark');
+    if (x.state !== 'UWAGA') { delete state['upd:' + p.id]; }
+    if (r.price / x.stop - 1 >= 0.03) delete state['near:' + p.id];
     // kamienie milowe zysku: +20%, +50%, +100%...
     const ms = [0.2, 0.5, 1, 2].filter(m => x.plGross >= m).pop();
     if (ms) send('ms:' + p.id, String(ms), `${p.sym} ${pc(x.plGross)}`, `Zysk przekroczył ${pc(ms)}. Stop podciągnięty do ${pln(x.stop)}: nie oddasz już większości zysku.`, 3, 'moneybag');
@@ -48,9 +60,23 @@ if (reg.now) for (const [s, name] of COINS) {
 // 3. zmiana kierunku rynku
 send('regime', String(reg.now), reg.now ? 'Rynek odwrócił się w górę' : 'Rynek w trendzie spadkowym',
   reg.now ? 'Bitcoin wrócił nad rosnącą średnią 200-dniową. Sygnały KUP znowu aktywne.' : 'Bitcoin jest pod średnią 200-dniową. Nie otwieraj nowych pozycji.', 4, 'globe_with_meridians');
-for (const k of Object.keys(state)) if (k.startsWith('pos:') || k.startsWith('ms:')) if (!seen.has(k)) delete state[k]; // sprzedane pozycje
+for (const k of Object.keys(state)) if (/^(pos|ms|upd|near):/.test(k)) if (!seen.has(k)) delete state[k]; // sprzedane pozycje
 const ascii = s => s.replace(/[^\x20-\x7e]/g, c => ({ 'Ł': 'L', 'ł': 'l', 'ś': 's', 'Ś': 'S', 'ż': 'z', 'Ż': 'Z', 'ź': 'z', 'ą': 'a', 'ę': 'e', 'ó': 'o', 'ć': 'c', 'ń': 'n' }[c] || ''));
 const first = !fs.existsSync(new URL('state.json', root));
 console.log(first ? '(pierwsze uruchomienie: zapamiętuję stan bez wysyłania)' : '', msgs);
-if (!first) for (const m of msgs) await fetch(`https://ntfy.sh/${ntfyTopic}`, { method: 'POST', body: m.body, headers: { Title: ascii(m.title), Priority: String(m.prio), Tags: m.tags, Click: 'https://lewym90.github.io/sygnal/#wallet' } });
+const APP = 'https://lewym90.github.io/sygnal/';
+const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
+async function whatsapp(m) {
+  if (!GONIEC_URL || !GONIEC_KLUCZ) return;
+  const ikona = { rotating_light: '🚨', warning: '⚠️', white_check_mark: '✅', moneybag: '💰', chart_with_upwards_trend: '🟢', eyes: '👀', arrow_up: '📈', arrow_down: '📉', globe_with_meridians: '🌍' }[m.tags] || '🔔';
+  try {
+    const r = await fetch(GONIEC_URL.replace(/\/$/, '') + '/wyslij', { method: 'POST', headers: { authorization: 'Bearer ' + GONIEC_KLUCZ, 'content-type': 'application/json' },
+      body: JSON.stringify({ tekst: `${ikona} *${m.title}*\n${m.body}\n${APP}` }) });
+    console.log('WhatsApp', r.status);
+  } catch (e) { console.warn('WhatsApp błąd', e.message); }
+}
+if (!first) for (const m of msgs) {
+  await whatsapp(m);
+  try { await fetch(`https://ntfy.sh/${ntfyTopic}`, { method: 'POST', body: m.body, headers: { Title: ascii(m.title), Priority: String(m.prio), Tags: m.tags, Click: APP + '#wallet' } }); } catch {}
+}
 fs.writeFileSync(new URL('state.json', root), JSON.stringify(state, null, 1));

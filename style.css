@@ -131,3 +131,4 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-o
 .bgok{color:var(--buy)}.bgerr{color:var(--warn)}
 .info a{color:var(--blue);overflow-wrap:anywhere}
 .info ol{padding-left:22px;color:#c9d0da}.info ol li{margin:4px 0}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}

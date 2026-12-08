@@ -260,7 +260,7 @@ function drawChart(s, pr, p) {
 // ---------- widok: portfel ----------
 function renderWallet() {
   const sells = [];
-  const bg = LS.get('ghToken', '') ? (LS.get('syncOk', 0) ? '<p class="note bgok">● Pilnowanie w tle włączone: powiadomię Cię przez ntfy, nawet gdy aplikacja jest zamknięta.</p>' : '<p class="note bgerr">Nie udało się wysłać pozycji do pilnowania w tle. <button class="chip" id="resync">Spróbuj ponownie</button></p>')
+  const bg = LS.get('ghToken', '') ? (LS.get('syncOk', 0) ? '<p class="note bgok">● Pilnowanie w tle włączone: powiadomię Cię na WhatsAppie, nawet gdy aplikacja jest zamknięta.</p>' : '<p class="note bgerr">Nie udało się wysłać pozycji do pilnowania w tle. <button class="chip" id="resync">Spróbuj ponownie</button></p>')
     : '<div class="card warnc"><h3>Pozycje są pilnowane tylko przy otwartej aplikacji</h3><p>Żeby dostać SPRZEDAJ na telefon także przy zamkniętej aplikacji, włącz pilnowanie w tle (jednorazowo, 3 minuty).</p><button class="primary wide" data-v="info" data-go="bg">Włącz pilnowanie w tle</button></div>';
   $('#positions').innerHTML = (st.pos.length ? bg : '') + (st.pos.length ? st.pos.map(p => {
     const r = posRes(p);
@@ -306,10 +306,15 @@ function renderInfo() {
     <div class="setrow" style="margin-top:12px"><label>Dodaj inną monetę (symbol z Binance, np. TAO)<input id="addSym" autocapitalize="characters"></label><button class="ghost" id="addBtn">Dodaj</button></div>
     ${st.extra.length ? `<p class="note">Dodane: ${st.extra.map(x => `${esc(x)} <button class="chip" data-del="${esc(x)}">usuń</button>`).join(' ')}</p>` : ''}
     <h3 id="bg">Pilnowanie w tle i powiadomienia</h3>
-    <p>Gdy aplikacja jest otwarta, ceny odświeżają się co 30 sekund. Żeby telefon dostawał powiadomienia także przy zamkniętej aplikacji, serwer GitHuba co około 10 minut sprawdza Twoje pozycje i rynek, a powiadomienie przychodzi przez darmową aplikację <b>ntfy</b>. Jednorazowa konfiguracja:</p>
-    <div class="card"><h3>Krok 1. Aplikacja ntfy</h3>
-      <ol><li>Zainstaluj „ntfy” z App Store.</li><li>Otwórz ją, naciśnij <b>+</b> i wklej nazwę tematu: <b class="num">${esc(st.cfg?.ntfyTopic || '…')}</b></li><li>Zezwól na powiadomienia.</li></ol>
-      <button class="ghost wide" id="copyTopic">Kopiuj nazwę tematu</button></div>
+    <p>Gdy aplikacja jest otwarta, ceny odświeżają się co 30 sekund. Przy zamkniętej aplikacji serwer GitHuba co około 5 minut sprawdza rynek i Twoje pozycje, a wiadomość przychodzi na <b>WhatsApp, do grupy „Sygnał”</b> przez Gońca.</p>
+    <div class="card"><h3>Krok 1. Kanał w Gońcu (raz, na serwerze)</h3>
+      <ol><li>Na serwerze wpisz: <b class="num">sudo goniec kanal sygnal "Sygnał"</b> i skopiuj klucz (gon_…).</li>
+        <li>Na GitHubie: repo <b>sygnal</b> → Settings → Secrets and variables → Actions → <b>New repository secret</b>, dwa razy:<br>
+          <b class="num">GONIEC_URL</b> = <span class="num">https://188-68-247-201.sslip.io/goniec-api</span><br>
+          <b class="num">GONIEC_KLUCZ</b> = klucz z punktu 1</li></ol>
+      <details><summary class="note">Zamiast WhatsAppa albo dodatkowo: aplikacja ntfy</summary>
+        <p class="note">W aplikacji ntfy dodaj temat <b class="num">${esc(st.cfg?.ntfyTopic || '…')}</b>. Przychodzą tam te same wiadomości.</p>
+        <button class="ghost wide" id="copyTopic">Kopiuj nazwę tematu</button></details></div>
     <div class="card"><h3>Krok 2. Klucz do zapisu pozycji</h3>
       <p>Po kliknięciu „Kupiłem” aplikacja zapisuje pozycję w repozytorium sygnal, a serwer ją stamtąd czyta. Potrzebny jest do tego klucz (token):</p>
       <ol><li>Otwórz <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
@@ -320,7 +325,7 @@ function renderInfo() {
       <div class="setrow"><label>Token (zaczyna się od github_pat_)<input id="tok" type="password" autocomplete="off" value="${esc(LS.get('ghToken', ''))}"></label><button class="primary" id="saveTok">Zapisz</button></div>
       <p class="note" id="tokMsg">${LS.get('ghToken', '') ? 'Token zapisany.' : ''}</p>
       <p class="note">Token zostaje tylko na tym telefonie i daje dostęp wyłącznie do repo sygnal. Do repo trafia moneta, data i cena zakupu, bez kwot.</p></div>
-    <p class="note">Co przychodzi na telefon: <b>SPRZEDAJ</b> (cena spadła pod stop albo trend się skończył), <b>UWAGA</b>, zysk przekroczył +20/50/100%, <b>Możliwy KUP</b> (cena właśnie przebija poziom wybicia), <b>KUP</b> (potwierdzony po zamknięciu dnia) oraz zmiana kierunku całego rynku.</p>
+    <p class="note">Co przychodzi: <b>👀 Możliwy KUP</b> (w ciągu dnia, gdy cena przebija poziom wybicia), <b>🟢 KUP</b> (potwierdzony po zamknięciu dnia), <b>✅ Pilnuję</b> (po „Kupiłem”), <b>💰</b> zysk +20/50/100%, <b>⚠️ UWAGA</b>, a potem częściej: ruch ceny o 2% i ostrzeżenie „tuż nad stopem”, na koniec <b>🚨 SPRZEDAJ</b>. Dochodzi jeszcze zmiana kierunku całego rynku.</p>
     <button class="ghost wide" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia w aplikacji włączone ✓' : 'Włącz też powiadomienia w samej aplikacji'}</button>
     <p class="note" style="margin-top:22px">To narzędzie pokazuje wyniki reguł na historii. Przeszłość nie gwarantuje przyszłości, a krypto potrafi spaść o połowę w kilka tygodni. Wchodź kwotami, których stratę zniesiesz.</p>
   </div>`;
@@ -355,7 +360,7 @@ document.addEventListener('click', async e => {
   else if (t.id === 'refresh') load();
   else if (t.id === 'resync') { t.textContent = 'Wysyłam…'; await syncPositions(); renderWallet(); }
   else if (t.id === 'saveTok') { const v = $('#tok').value.trim(); LS.set('ghToken', v); t.textContent = 'Sprawdzam…'; const r = await syncPositions();
-    $('#tokMsg').textContent = r === 'ok' ? 'Działa ✓ Pozycje wysłane. Od teraz sprawdzam je co ok. 10 minut.' : r === 'off' ? 'Token usunięty.' : 'Nie działa (' + r + '). Sprawdź, czy token ma dostęp do repo sygnal i uprawnienie Contents: Read and write.'; t.textContent = 'Zapisz'; }
+    $('#tokMsg').textContent = r === 'ok' ? 'Działa ✓ Pozycje wysłane. Za chwilę dostaniesz na WhatsAppie potwierdzenie „Pilnuję…”.' : r === 'off' ? 'Token usunięty.' : 'Nie działa (' + r + '). Sprawdź, czy token ma dostęp do repo sygnal i uprawnienie Contents: Read and write.'; t.textContent = 'Zapisz'; }
   else if (t.id === 'copyTopic') { try { await navigator.clipboard.writeText(st.cfg.ntfyTopic); t.textContent = 'Skopiowano ✓'; } catch { t.textContent = st.cfg?.ntfyTopic; } }
   else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; LS.set('settings', st.set); analyzeAll(); t.textContent = 'Zapisano'; }
   else if (t.id === 'addBtn') { const s = $('#addSym').value.trim().toUpperCase().replace(/USDT$/, ''); if (!s) return;
