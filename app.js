@@ -36,6 +36,13 @@ async function klines(sym, limit = 1000) {
   if (!r.ok) throw new Error(sym + ': ' + r.status);
   return (await r.json()).map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[7]]);
 }
+// przy odświeżaniu pobieraj tylko najnowsze świece i dopisz je do tych, które już są
+async function refreshCandles(sym, full) {
+  const have = st.candles[sym];
+  if (!have || full && have.length < 900) { st.candles[sym] = await klines(sym, full ? 1000 : 500); return; }
+  const fresh = await klines(sym, 3), m = new Map(have.map(x => [x[0], x]));
+  fresh.forEach(x => m.set(x[0], x)); st.candles[sym] = [...m.values()].sort((a, b) => a[0] - b[0]);
+}
 async function getRate() {
   try {
     const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=tether&vs_currencies=pln');
@@ -47,12 +54,13 @@ async function getRate() {
 async function load() {
   const btn = $('#refresh'); btn.classList.add('spin');
   try {
-    const [rate, stats, btc] = await Promise.all([getRate(), fetch(st.set.platform === 'x' ? 'stats-x.json' : 'stats.json').then(r => r.json()).catch(() => null), klines('BTC')]);
+    const [rate, stats] = await Promise.all([getRate(), fetch(st.set.platform === 'x' ? 'stats-x.json' : 'stats.json').then(r => r.json()).catch(() => null), refreshCandles('BTC', true)]);
     st.rate = rate; LS.set('rate', rate); st.stats = stats;
-    st.candles.BTC = btc; st.reg = E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined));
-    const syms = [...new Set([...coinList().map(c => c[0]), ...st.pos.map(p => p.sym)])].filter(s => s !== 'BTC');
-    for (let i = 0; i < syms.length; i += 6) {
-      await Promise.all(syms.slice(i, i + 6).map(async s => { try { st.candles[s] = await klines(s); } catch (e) { console.warn(e); } }));
+    const btc = st.candles.BTC; st.reg = E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined));
+    const held = new Set(st.pos.map(p => p.sym));
+    const syms = [...new Set([...coinList().map(c => c[0]), ...held])].filter(s => s !== 'BTC');
+    for (let i = 0; i < syms.length; i += 8) {
+      await Promise.all(syms.slice(i, i + 8).map(async s => { try { await refreshCandles(s, held.has(s)); } catch (e) { console.warn(e); } }));
     }
     analyzeAll(); st.loadedAt = Date.now();
     notify();
@@ -139,7 +147,7 @@ async function notify() {
 }
 
 // ======================= WIDOKI =======================
-const LOGOS = new Set(['BTC','ETH','SOL','XRP','ADA','DOGE','AVAX','DOT','LINK','LTC','BCH','TRX','XLM','ATOM','NEAR','UNI','AAVE','SHIB','POL','ARB','OP','SUI','PEPE','HBAR','ETC','FIL','RENDER']);
+const LOGOS = new Set(["BTC", "ETH", "SOL", "XRP", "NEAR", "BNB", "DOGE", "SUI", "UNI", "PEPE", "TRX", "AVAX", "ADA", "LINK", "QNT", "LTC", "AAVE", "ARB", "STRK", "HBAR", "XLM", "FET", "BCH", "FIL", "DASH", "DOT", "APT", "ICP", "TIA", "RAY", "POL", "OP", "VTHO", "SEI", "ALGO", "SAND", "RENDER", "CAKE", "GTC", "JUP", "PYTH", "SHIB", "PENDLE", "CRV", "RLC", "LDO"]);
 const logo = (s, lg) => `<span class="cl${lg ? ' lg' : ''}">${LOGOS.has(s) ? `<img src="img/coins/${esc(s)}.svg" alt="" loading="lazy">` : `<b>${esc(s.slice(0, 4))}</b>`}</span>`;
 const ic = (id, cls = '') => `<svg class="${cls}"><use href="#i-${id}"/></svg>`;
 const STATE_IC = { KUP: 'up', TRZYMAJ: 'up', BLISKO: 'alert', UWAGA: 'alert', SPRZEDAJ: 'down', CZEKAJ: 'pause', 'SŁABA': 'pause', 'RYNEK SPADA': 'pause', 'NIE KUPUJ': 'pause' };
@@ -245,6 +253,7 @@ function verdictHtml(s, r, p) {
       ${sizing}</div>` : ''}</div>`;
 }
 function renderCoin(s) {
+  if (st.candles[s] && st.candles[s].length < 900 && !st.fullBusy?.[s]) { (st.fullBusy ??= {})[s] = 1; refreshCandles(s, true).then(() => { analyzeAll(); if (location.hash === '#coin-' + s) renderCoin(s); }).catch(() => {}); }
   const r = st.res[s] || (st.candles[s] && E.analyze(st.candles[s], st.reg, null, opt()));
   const v = $('#v-coin');
   if (!r) { v.innerHTML = `<button class="back" data-back>${ic('back')}Wróć</button><div class="skel"></div>`; return; }
