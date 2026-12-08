@@ -8,7 +8,7 @@ import { check } from './monitor.mjs';
 const PORT = +process.env.PORT || 18960;
 const DANE = process.env.SYGNAL_DANE || './dane';
 const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
-const ORIGINS = ['https://lewym90.github.io', 'http://localhost:8765'];
+const ORIGINS = ['https://lewym90.github.io'];
 fs.mkdirSync(DANE, { recursive: true });
 const plik = n => path.join(DANE, n);
 const czytaj = (n, d) => { try { return JSON.parse(fs.readFileSync(plik(n), 'utf8')); } catch { return d; } };

@@ -11,6 +11,7 @@ export const DEFAULTS = {
   pivot: 3,          // świece z każdej strony do potwierdzenia szczytu/dołka
   minScore: 60,
   exitStruct: false, exitEma: false,
+  timeDays: 20,      // po 20 dniach bez zysku: sprzedaj (test: lekko lepiej, zwalnia kapitał)
 };
 
 // Reżim rynku: Bitcoin nad rosnącą średnią 200-dniową
@@ -186,10 +187,12 @@ export function exitCheck(S, i, pos, opt = DEFAULTS) {
   const L = S.lastL[i];
   const reasons = [];
   let sell = false, warn = false;
-  const effStop = Math.max(stop, initStop);
+  let effStop = Math.max(stop, initStop);
+  if (opt.ratchet) { effStop = Math.max(effStop, pos.maxStop ?? -Infinity); pos.maxStop = effStop; } // stop nigdy nie schodzi w dół
   if (c < effStop) { sell = true; reasons.push('dzień zamknął się poniżej stopu kroczącego – trend się skończył'); }
   if (opt.exitEma !== false && c < S.e50[i] && S.e20[i] < S.e50[i]) { sell = true; reasons.push('cena i EMA20 spadły pod EMA50 – trend złamany'); }
   if (opt.exitStruct !== false && L.length && L[L.length - 1].conf > pos.entryIdx && c < L[L.length - 1].p) { sell = true; reasons.push('przebity ostatni wyższy dołek – struktura się łamie'); }
+  if (opt.timeDays && i - pos.entryIdx >= opt.timeDays && c <= pos.entryPrice) { sell = true; reasons.push(`od ${i - pos.entryIdx} dni pozycja stoi w miejscu albo traci – lepiej uwolnić pieniądze`); }
   if (opt.exitRegime && S.regime && S.regime[i] === false) { sell = true; reasons.push('Bitcoin wypadł z trendu wzrostowego – cały rynek słabnie'); }
   if (!sell) {
     if (S.rsi[i] > 78) { warn = true; reasons.push(`RSI ${S.rsi[i].toFixed(0)} – mocne wykupienie, rozważ realizację części zysku`); }
@@ -258,16 +261,21 @@ export function analyze(candles, reg, pos, opt = DEFAULTS) {
   const res = { price, closePrice: S.c[i], score: sc.score, why: sc.why, parts: sc.parts, bt, S, i, hi50,
     atrPct: S.atr[i] / S.c[i], rsi: S.rsi[i], e200: S.e200[i], e50: S.e50[i], chg30: S.c[i] / S.c[i - 30] - 1, chg7: S.c[i] / S.c[i - 7] - 1 };
   if (pos) {
-    // odtwórz pozycję od dnia zakupu
-    let idx = S.t.findIndex(t => t + 864e5 > pos.date); if (idx < 0) idx = i;
-    const p = { entryIdx: idx, entryPrice: pos.price, entryAtr: S.atr[Math.max(idx - 1, 0)] || S.atr[i], peak: pos.price };
-    let x = null;
-    for (let j = idx; j <= i; j++) { x = exitCheck(S, j, p, o); p.peak = x.peak; }
-    const f = o.feePct / 100;
+    // odtwórz pozycję od dnia zakupu; świeca dnia zakupu liczy się tylko zamknięciem (szczyt mógł być przed zakupem)
+    const idx = S.t.findIndex(t => t + 864e5 > pos.date); // -1 = kupione dziś (po ostatnim zamknięciu)
+    const p = { entryIdx: idx < 0 ? i + 1 : idx, entryPrice: pos.price, entryAtr: S.atr[Math.max((idx < 0 ? i + 1 : idx) - 1, 0)] || S.atr[i], peak: pos.price };
+    let x = { sell: false, warn: false, stop: pos.price - o.initMult * p.entryAtr, peak: pos.price, reasons: [] }, soldAt = null;
+    if (idx >= 0) for (let j = idx; j <= i; j++) {
+      const save = S.h[j]; if (j === idx) S.h[j] = Math.max(S.c[j], pos.price);
+      x = exitCheck(S, j, p, o); S.h[j] = save; p.peak = x.peak;
+      if (x.sell) { soldAt = j; break; } // sygnał sprzedaży zostaje, nawet jeśli cena potem odbiła
+    }
+    const f = o.feePct / 100, below = price < x.stop;
     res.pos = { ...x, pl: (price * (1 - f)) / (pos.price * (1 + f)) - 1, plGross: price / pos.price - 1,
-      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: price < x.stop,
-      state: x.sell ? 'SPRZEDAJ' : (price < x.stop ? 'SPRZEDAJ' : x.warn ? 'UWAGA' : 'TRZYMAJ') };
-    if (!x.sell && price < x.stop) res.pos.reasons.unshift('cena na żywo spadła pod stop – jeśli dzień tak się zamknie, sprzedawaj');
+      days: Math.floor((Date.now() - pos.date) / 864e5), liveBelowStop: below, soldAt: soldAt !== null ? S.t[soldAt] : null,
+      state: x.sell ? 'SPRZEDAJ' : below || x.warn ? 'UWAGA' : 'TRZYMAJ' };
+    // test na historii: sprzedaż w trakcie dnia na chwilowym spadku pod stop wypadała dużo gorzej niż sprzedaż po zamknięciu dnia
+    if (!x.sell && below) res.pos.reasons.unshift('cena spadła pod stop – jeśli dzień zamknie się poniżej (o 01:00), przyjdzie SPRZEDAJ. Nie sprzedawaj w panice w trakcie dnia');
     return res;
   }
   const sig = entrySignal(S, i, o);

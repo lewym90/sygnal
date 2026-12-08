@@ -22,7 +22,9 @@ async function livePrices(syms) {
   if (!r.ok) return;
   for (const { symbol, price } of await r.json()) {
     const d = cache[symbol.replace(/USDT$/, '')]?.d; const last = d?.[d.length - 1]; if (!last) continue;
-    const v = +price; last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
+    const v = +price;
+    if (last[0] + 864e5 <= Date.now()) { d.push([last[0] + 864e5, v, v, v, v, 0]); continue; } // nowy dzień: nie nadpisuj zamkniętej świecy
+    last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
   }
 }
 let rate = { v: 4, t: 0 };
@@ -56,9 +58,9 @@ export async function check(positions, state, { full = true } = {}) {
       const r = E.analyze(d, reg, { date: p.date, price: p.priceUsd }, { ...E.DEFAULTS, feePct: p.feePct ?? 1.75 }), x = r.pos, k = 'pos:' + p.id;
       const prev = state[k];
       if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ', 'sell', `SPRZEDAJ ${p.sym}`,
-        `${x.sell ? 'Powód: ' + x.reasons.join('; ') + '.' : 'Cena spadła pod stop ' + pln(x.stop) + '.'}\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nSprzedaj w Revolucie i kliknij „Sprzedałem” w aplikacji.`);
+        `Powód: ${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nSprzedaj w Revolucie i kliknij „Sprzedałem” w aplikacji.`);
       else if (x.state === 'UWAGA') {
-        send(k, 'UWAGA', 'warn', `UWAGA ${p.sym}`, `${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}).\nOd teraz piszę częściej.`);
+        send(k, x.liveBelowStop ? 'UWAGA-stop' : 'UWAGA', 'warn', `UWAGA ${p.sym}`, `${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}).\nOd teraz piszę częściej.`);
         const uk = 'upd:' + p.id; seen.add(uk);
         const u = state[uk] || (state[uk] = { price: r.price, t: Date.now() });
         const move = r.price / u.price - 1;
@@ -66,10 +68,10 @@ export async function check(positions, state, { full = true } = {}) {
           out(move > 0 ? 'up' : 'down', `${p.sym} ${pc(move)}`, `Teraz ${pln(r.price)}, wynik ${pc(x.pl)}. Do stopu ${pln(x.stop)} zostało ${pc(r.price / x.stop - 1)}.`);
           state[uk] = { price: r.price, t: Date.now() };
         }
-        if (r.price / x.stop - 1 < 0.015) send('near:' + p.id, '1', 'sell', `${p.sym} tuż nad stopem`, `Cena ${pln(r.price)}, stop ${pln(x.stop)}. Przygotuj się do sprzedaży.`);
+        if (r.price / x.stop - 1 < 0.015 && !x.liveBelowStop) send('near:' + p.id, '1', 'warn', `${p.sym} tuż nad stopem`, `Cena ${pln(r.price)}, stop ${pln(x.stop)}. Liczy się zamknięcie dnia o 01:00.`);
       } else {
-        send(k, 'TRZYMAJ', 'ok', prev === 'UWAGA' ? `${p.sym} wraca do TRZYMAJ` : prev ? `${p.sym}: TRZYMAJ` : `Pilnuję ${nameOf(p.sym)}`,
-          `${prev === 'UWAGA' ? 'Zagrożenie minęło, trend trwa.' : 'Pozycja przyjęta. Sprawdzam ją co minutę i napiszę, gdy coś się zmieni.'}\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)}.`);
+        send(k, 'TRZYMAJ', 'ok', prev?.startsWith('UWAGA') ? `${p.sym} wraca do TRZYMAJ` : prev ? `${p.sym}: TRZYMAJ` : `Pilnuję ${nameOf(p.sym)}`,
+          `${prev?.startsWith('UWAGA') ? 'Zagrożenie minęło, trend trwa.' : 'Pozycja przyjęta. Sprawdzam ją co minutę i napiszę, gdy coś się zmieni.'}\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)}.`);
       }
       if (x.state !== 'UWAGA') delete state['upd:' + p.id];
       if (r.price / x.stop - 1 >= 0.03) delete state['near:' + p.id]; else if (state['near:' + p.id]) seen.add('near:' + p.id);

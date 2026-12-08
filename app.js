@@ -103,7 +103,9 @@ async function liveTick() {
     const r = await fetch(`${API}/ticker/price?symbols=${encodeURIComponent(JSON.stringify(syms.map(s => s + 'USDT')))}`);
     for (const { symbol, price } of await r.json()) {
       const d = st.candles[symbol.replace(/USDT$/, '')]; const last = d?.[d.length - 1]; if (!last) continue;
-      const v = +price; last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
+      const v = +price;
+      if (last[0] + 864e5 <= Date.now()) { d.push([last[0] + 864e5, v, v, v, v, 0]); continue; } // nowy dzień
+      last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
     }
     analyzeAll(); notify(); route(true);
   } catch {}
@@ -371,7 +373,7 @@ function renderInfo() {
     <h3>Zasada kupna (testowana)</h3>
     <ul><li>Bitcoin jest nad rosnącą średnią 200-dniową, czyli cały rynek jest w hossie.</li><li>Moneta jest nad swoją średnią 200-dniową.</li><li>Dzień zamyka się na najwyższym poziomie od 50 dni (wybicie).</li></ul>
     <h3>Zasada sprzedaży</h3>
-    <ul><li>Stop startowy: cena zakupu minus 2,5× dzienna zmienność (ATR).</li><li>Potem stop idzie w górę: najwyższy szczyt od zakupu minus 4× ATR. Nigdy nie schodzi w dół.</li><li>SPRZEDAJ, gdy dzień zamknie się pod stopem. UWAGA, gdy RSI jest przegrzany, MACD zawraca albo cena jest tuż nad stopem.</li></ul>
+    <ul><li>Stop startowy: cena zakupu minus 2,5× dzienna zmienność (ATR).</li><li>Potem stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× ATR. Przy bardzo dużych wahaniach może lekko się obniżyć, żeby nie wyrzuciło Cię przypadkiem (w testach dawało to lepsze wyniki niż stop, który nigdy nie schodzi).</li><li>SPRZEDAJ, gdy dzień zamknie się pod stopem (o 01:00). Chwilowy spadek pod stop w ciągu dnia to tylko UWAGA: w testach sprzedawanie na takich spadkach wypadało dużo gorzej.</li><li>SPRZEDAJ także wtedy, gdy po 20 dniach pozycja nadal nie jest na plusie.</li><li>UWAGA, gdy RSI jest przegrzany, MACD zawraca albo cena jest tuż nad stopem.</li></ul>
     <h3>Dlaczego tak, a nie Fibonacci i świeczki</h3>
     <p>Przetestowałem na historii kilka podejść: punktację z formacji (wyższe szczyty i dołki, odbicia od Fibonacciego 38–62%, przecięcia średnich, MACD, RSI, wolumen), łapanie dołków po wyprzedaniu i wybicia. Formacje i Fibonacci po opłatach Revoluta traciły. Łapanie dołków traciło zawsze. Wybicia z filtrem rynku zarabiały. Formacje zostały w aplikacji jako opis i „siła trendu”, ale o KUP decyduje to, co działało.</p>
     ${P ? `<div class="card"><h3>Wyniki na ${Object.keys(s.coins).length} monetach, ${P.n} transakcji</h3>
