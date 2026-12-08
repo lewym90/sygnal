@@ -1,0 +1,101 @@
+// Logika pilnowania: rynek (Możliwy KUP / KUP / kierunek rynku) i pozycje (Pilnuję / UWAGA / SPRZEDAJ).
+// Zwraca listę wiadomości; stan (co już wysłano) trzyma obiekt `state`.
+import * as E from '../engine.js';
+import { COINS } from '../coins.js';
+
+const API = 'https://data-api.binance.vision/api/v3';
+export const APP = 'https://lewym90.github.io/sygnal/';
+const IKONY = { sell: '🚨', warn: '⚠️', ok: '✅', money: '💰', buy: '🟢', pre: '👀', up: '📈', down: '📉', market: '🌍' };
+
+const cache = {}; // sym -> {t, d}
+async function klines(sym) {
+  const c = cache[sym];
+  if (c && Date.now() - c.t < 5 * 60e3) return c.d;
+  const r = await fetch(`${API}/klines?symbol=${sym}USDT&interval=1d&limit=1000`);
+  if (!r.ok) throw new Error(sym + ' ' + r.status);
+  const d = (await r.json()).map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[7]]);
+  cache[sym] = { t: Date.now(), d }; return d;
+}
+// świeże ceny co minutę: podmienia zamknięcie bieżącej świecy
+async function livePrices(syms) {
+  const r = await fetch(`${API}/ticker/price?symbols=${encodeURIComponent(JSON.stringify(syms.map(s => s + 'USDT')))}`);
+  if (!r.ok) return;
+  for (const { symbol, price } of await r.json()) {
+    const d = cache[symbol.replace(/USDT$/, '')]?.d; const last = d?.[d.length - 1]; if (!last) continue;
+    const v = +price; last[4] = v; last[2] = Math.max(last[2], v); last[3] = Math.min(last[3], v);
+  }
+}
+let rate = { v: 4, t: 0 };
+async function plnRate() {
+  if (Date.now() - rate.t < 30 * 60e3) return rate.v;
+  try { const v = (await (await fetch('https://api.coingecko.com/api/v3/simple/price?ids=tether&vs_currencies=pln')).json()).tether.pln; if (v > 1) rate = { v, t: Date.now() }; } catch {}
+  return rate.v;
+}
+const closed = d => d[d.length - 1][0] + 864e5 > Date.now() ? d.slice(0, -1) : d;
+
+// positions: [{id, sym, date, priceUsd}], state: obiekt (zapisywany przez wywołującego), full: czy skanować cały rynek
+export async function check(positions, state, { full = true } = {}) {
+  const R = await plnRate();
+  const pln = v => (v * R).toLocaleString('pl-PL', { maximumSignificantDigits: 5 }) + ' zł';
+  const pc = x => (x > 0 ? '+' : '') + (x * 100).toFixed(1).replace('.', ',') + '%';
+  const msgs = [], seen = new Set();
+  const out = (ik, title, body) => msgs.push(`${IKONY[ik]} *${title}*\n${body}`);
+  const send = (key, val, ik, title, body) => { seen.add(key); if (state[key] === val) return; state[key] = val; out(ik, title, body); };
+
+  const btc = await klines('BTC');
+  const reg = E.btcRegime(closed(btc));
+  const syms = [...new Set([...(full ? COINS.map(c => c[0]) : []), ...positions.map(p => p.sym), 'BTC'])];
+  for (const s of syms) { try { await klines(s); } catch (e) { console.warn(e.message); } }
+  await livePrices(syms.filter(s => cache[s]));
+  const nameOf = s => (COINS.find(c => c[0] === s) || [s, s])[1];
+
+  // 1. pozycje
+  for (const p of positions) {
+    try {
+      const d = cache[p.sym]?.d; if (!d) continue;
+      const r = E.analyze(d, reg, { date: p.date, price: p.priceUsd }), x = r.pos, k = 'pos:' + p.id;
+      const prev = state[k];
+      if (x.state === 'SPRZEDAJ') send(k, 'SPRZEDAJ', 'sell', `SPRZEDAJ ${p.sym}`,
+        `${x.sell ? 'Powód: ' + x.reasons.join('; ') + '.' : 'Cena spadła pod stop ' + pln(x.stop) + '.'}\nTeraz ${pln(r.price)}, wynik *${pc(x.pl)}* po opłatach.\nSprzedaj w Revolucie i kliknij „Sprzedałem” w aplikacji.`);
+      else if (x.state === 'UWAGA') {
+        send(k, 'UWAGA', 'warn', `UWAGA ${p.sym}`, `${x.reasons.join('; ')}.\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)} (${pc(x.stop / r.price - 1)}).\nOd teraz piszę częściej.`);
+        const uk = 'upd:' + p.id; seen.add(uk);
+        const u = state[uk] || (state[uk] = { price: r.price, t: Date.now() });
+        const move = r.price / u.price - 1;
+        if (Math.abs(move) >= 0.02 && Date.now() - u.t > 30 * 60e3) {
+          out(move > 0 ? 'up' : 'down', `${p.sym} ${pc(move)}`, `Teraz ${pln(r.price)}, wynik ${pc(x.pl)}. Do stopu ${pln(x.stop)} zostało ${pc(r.price / x.stop - 1)}.`);
+          state[uk] = { price: r.price, t: Date.now() };
+        }
+        if (r.price / x.stop - 1 < 0.015) send('near:' + p.id, '1', 'sell', `${p.sym} tuż nad stopem`, `Cena ${pln(r.price)}, stop ${pln(x.stop)}. Przygotuj się do sprzedaży.`);
+      } else {
+        send(k, 'TRZYMAJ', 'ok', prev === 'UWAGA' ? `${p.sym} wraca do TRZYMAJ` : prev ? `${p.sym}: TRZYMAJ` : `Pilnuję ${nameOf(p.sym)}`,
+          `${prev === 'UWAGA' ? 'Zagrożenie minęło, trend trwa.' : 'Pozycja przyjęta. Sprawdzam ją co minutę i napiszę, gdy coś się zmieni.'}\nTeraz ${pln(r.price)}, wynik ${pc(x.pl)}, stop ${pln(x.stop)}.`);
+      }
+      if (x.state !== 'UWAGA') delete state['upd:' + p.id];
+      if (r.price / x.stop - 1 >= 0.03) delete state['near:' + p.id]; else if (state['near:' + p.id]) seen.add('near:' + p.id);
+      const ms = [0.2, 0.5, 1, 2].filter(m => x.plGross >= m).pop();
+      if (ms) send('ms:' + p.id, String(ms), 'money', `${p.sym} ${pc(x.plGross)}`, `Zysk przekroczył ${pc(ms)}. Stop podciągnięty do ${pln(x.stop)}, więc większości zysku już nie oddasz.`);
+      else if (state['ms:' + p.id]) seen.add('ms:' + p.id);
+    } catch (e) { console.warn(p.sym, e.message); }
+  }
+  // 2. rynek: Możliwy KUP w ciągu dnia, KUP po zamknięciu dnia
+  if (full) {
+    if (reg.now) for (const [s, name] of COINS) {
+      try {
+        if (positions.some(p => p.sym === s)) continue;
+        const d = cache[s]?.d; if (!d) continue;
+        const r = E.analyze(d, reg, null), live = d[d.length - 1][4];
+        const day = new Date(d[d.length - 1][0]).toISOString().slice(0, 10);
+        if (r.state === 'KUP') send('kup:' + s, day, 'buy', `KUP ${s}`, `${name}: sygnał potwierdzony na zamknięciu dnia.\nCena ${pln(live)}, stop startowy ${pln(r.stopIfBuy)}.\nPo zakupie kliknij „Kupiłem” w aplikacji.`);
+        else if (r.e200 < live && live >= r.trigger) send('pre:' + s, day, 'pre', `Możliwy KUP ${s}`, `${name} jest teraz nad poziomem wybicia ${pln(r.trigger)} (cena ${pln(live)}).\nJeśli utrzyma się do 01:00, będzie KUP. Możesz kupić wcześniej, ryzykując, że wybicie się cofnie.`);
+      } catch (e) { console.warn(s, e.message); }
+    }
+    for (const k of Object.keys(state)) if (/^(kup|pre):/.test(k)) seen.add(k);
+    const first = !('regime' in state);
+    send('regime', String(reg.now), 'market', reg.now ? 'Rynek odwrócił się w górę' : 'Rynek w trendzie spadkowym',
+      reg.now ? 'Bitcoin wrócił nad rosnącą średnią 200-dniową. Sygnały KUP znowu aktywne.' : 'Bitcoin jest pod średnią 200-dniową. Nie otwieraj nowych pozycji, czekam na odwrócenie.');
+    if (first) msgs.pop(); // przy pierwszym uruchomieniu bez komunikatu o rynku
+  } else for (const k of Object.keys(state)) if (!/^(pos|ms|upd|near):/.test(k)) seen.add(k);
+  for (const k of Object.keys(state)) if (!seen.has(k)) delete state[k]; // sprzedane pozycje, stare dni
+  return msgs.map(m => m + `\n${APP}`);
+}

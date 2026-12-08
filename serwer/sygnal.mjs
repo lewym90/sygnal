@@ -1,0 +1,78 @@
+// Serwer Sygnału: przechowuje pozycje z aplikacji i pilnuje ich co minutę, rynek co 5 minut.
+// Wiadomości idą na WhatsApp przez Gońca (kanał „sygnal”). Node 24, bez bibliotek.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { check } from './monitor.mjs';
+
+const PORT = +process.env.PORT || 18960;
+const DANE = process.env.SYGNAL_DANE || './dane';
+const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
+const ORIGINS = ['https://lewym90.github.io', 'http://localhost:8765'];
+fs.mkdirSync(DANE, { recursive: true });
+const plik = n => path.join(DANE, n);
+const czytaj = (n, d) => { try { return JSON.parse(fs.readFileSync(plik(n), 'utf8')); } catch { return d; } };
+const zapisz = (n, v) => { fs.writeFileSync(plik(n) + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(plik(n) + '.tmp', plik(n)); };
+
+let pozycje = czytaj('pozycje.json', []);
+const stan = czytaj('stan.json', {});
+let ostatnio = { czas: 0, blad: null, wyslane: 0 };
+
+async function wyslij(tekst) {
+  if (!GONIEC_URL || !GONIEC_KLUCZ) { console.log('[bez Gońca]', tekst); return; }
+  try {
+    const r = await fetch(GONIEC_URL.replace(/\/$/, '') + '/wyslij', { method: 'POST',
+      headers: { authorization: 'Bearer ' + GONIEC_KLUCZ, 'content-type': 'application/json' }, body: JSON.stringify({ tekst }) });
+    if (!r.ok) console.warn('Goniec', r.status, await r.text()); else ostatnio.wyslane++;
+  } catch (e) { console.warn('Goniec błąd', e.message); }
+}
+
+let trwa = false, licznik = 0;
+async function sprawdz(full) {
+  if (trwa) return; trwa = true;
+  try {
+    const msgs = await check(pozycje, stan, { full });
+    zapisz('stan.json', stan);
+    for (const m of msgs) await wyslij(m);
+    ostatnio = { ...ostatnio, czas: Date.now(), blad: null };
+  } catch (e) { ostatnio.blad = e.message; console.warn('sprawdzanie:', e.message); }
+  trwa = false;
+}
+// co minutę pozycje, co 5 minut cały rynek
+setInterval(() => sprawdz(++licznik % 5 === 0), 60e3);
+setTimeout(() => sprawdz(true), 3000);
+
+function poprawne(lista) {
+  if (!Array.isArray(lista) || lista.length > 30) return null;
+  const out = [];
+  for (const p of lista) {
+    if (!p || typeof p.id !== 'string' || p.id.length > 30 || !/^[A-Z0-9]{2,12}$/.test(p.sym) || !(p.priceUsd > 0) || !(p.date > 1.5e12 && p.date < Date.now() + 864e5)) return null;
+    out.push({ id: p.id, sym: p.sym, date: +p.date, priceUsd: +p.priceUsd });
+  }
+  return out;
+}
+const limity = new Map();
+http.createServer((req, res) => {
+  const o = req.headers.origin;
+  if (ORIGINS.includes(o)) { res.setHeader('access-control-allow-origin', o); res.setHeader('vary', 'origin'); }
+  res.setHeader('access-control-allow-methods', 'GET, PUT, OPTIONS'); res.setHeader('access-control-allow-headers', 'content-type, x-sygnal');
+  const odp = (k, v) => { res.writeHead(k, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)); };
+  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  const p = new URL(req.url, 'http://x').pathname;
+  if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), ostatnio });
+  if (req.method === 'GET' && p === '/pozycje') return odp(200, pozycje);
+  if (req.method === 'PUT' && p === '/pozycje') {
+    if (req.headers['x-sygnal'] !== '1') return odp(403, { ok: false });
+    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress, t = Date.now();
+    const l = (limity.get(ip) || []).filter(x => t - x < 60e3); if (l.length >= 20) return odp(429, { ok: false }); l.push(t); limity.set(ip, l);
+    let b = ''; req.on('data', c => { b += c; if (b.length > 20000) req.destroy(); });
+    req.on('end', () => {
+      let lista; try { lista = poprawne(JSON.parse(b)); } catch {}
+      if (!lista) return odp(400, { ok: false, blad: 'Złe dane' });
+      pozycje = lista; zapisz('pozycje.json', pozycje); odp(200, { ok: true, pozycje: pozycje.length });
+      sprawdz(false); // od razu: potwierdzenie „Pilnuję…”
+    });
+    return;
+  }
+  odp(404, { ok: false });
+}).listen(PORT, '127.0.0.1', () => console.log('Sygnał: port', PORT, GONIEC_KLUCZ ? '(Goniec OK)' : '(bez Gońca)'));

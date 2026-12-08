@@ -73,18 +73,26 @@ function posRes(p) {
   return E.analyze(d, st.reg, { date: p.date, price: p.priceUsd }, opt());
 }
 
-// ---------- pilnowanie w tle: zapis pozycji do repo (GitHub Actions czyta je co 10 min) ----------
-const REPO = 'lewym90/sygnal';
+// ---------- pilnowanie w tle: serwer Sygnału na VPS pilnuje pozycji co minutę i pisze na WhatsApp ----------
+const SERWER = 'https://188-68-247-201.sslip.io/sygnal-api';
+st.srv = null; // null = nie sprawdzono, true/false
 async function syncPositions() {
-  const tok = LS.get('ghToken', ''); if (!tok) return 'off';
-  const url = `https://api.github.com/repos/${REPO}/contents/positions.json`;
-  const h = { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' };
   try {
-    const cur = await fetch(url, { headers: h }); const sha = cur.ok ? (await cur.json()).sha : undefined;
-    const body = JSON.stringify(st.pos.map(p => ({ id: p.id, sym: p.sym, date: p.date, priceUsd: p.priceUsd })), null, 1);
-    const r = await fetch(url, { method: 'PUT', headers: h, body: JSON.stringify({ message: 'Pozycje: ' + (st.pos.map(p => p.sym).join(', ') || 'brak'), content: btoa(unescape(encodeURIComponent(body))), sha }) });
-    LS.set('syncOk', r.ok ? Date.now() : 0); return r.ok ? 'ok' : 'err:' + r.status;
-  } catch (e) { LS.set('syncOk', 0); return 'err'; }
+    const r = await fetch(SERWER + '/pozycje', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-sygnal': '1' },
+      body: JSON.stringify(st.pos.map(p => ({ id: p.id, sym: p.sym, date: p.date, priceUsd: p.priceUsd }))) });
+    st.srv = r.ok; LS.set('synced', r.ok ? JSON.stringify(st.pos.map(p => p.id)) : '');
+  } catch { st.srv = false; LS.set('synced', ''); }
+  if (location.hash === '#wallet') renderWallet();
+}
+async function serverHello() {
+  try {
+    const r = await fetch(SERWER + '/pozycje'); if (!r.ok) throw 0;
+    const remote = await r.json(); st.srv = true;
+    // nowe urządzenie albo wyczyszczona pamięć: przejmij pozycje z serwera
+    if (!st.pos.length && remote.length) { st.pos = remote.map(p => ({ ...p, pricePln: p.priceUsd * st.rate, amountPln: null })); LS.set('pos', st.pos); }
+    // telefon ma inne pozycje niż serwer (np. zapis się nie udał): wyślij ponownie
+    else if (JSON.stringify(remote.map(p => p.id).sort()) !== JSON.stringify(st.pos.map(p => p.id).sort())) await syncPositions();
+  } catch { st.srv = false; }
 }
 
 // ---------- ceny na żywo co 30 s ----------
@@ -259,8 +267,8 @@ function drawChart(s, pr, p) {
 // ---------- widok: portfel ----------
 function renderWallet() {
   const sells = [];
-  const bg = LS.get('ghToken', '') ? (LS.get('syncOk', 0) ? '<p class="note bgok">● Pilnowanie w tle włączone: powiadomię Cię na WhatsAppie, nawet gdy aplikacja jest zamknięta.</p>' : '<p class="note bgerr">Nie udało się wysłać pozycji do pilnowania w tle. <button class="chip" id="resync">Spróbuj ponownie</button></p>')
-    : '<div class="card warnc"><h3>Pozycje są pilnowane tylko przy otwartej aplikacji</h3><p>Żeby dostać SPRZEDAJ na telefon także przy zamkniętej aplikacji, włącz pilnowanie w tle (jednorazowo, 3 minuty).</p><button class="primary wide" data-v="info" data-go="bg">Włącz pilnowanie w tle</button></div>';
+  const bg = st.srv === true ? '<p class="note bgok">● Pilnowanie w tle włączone: sprawdzam pozycje co minutę i piszę na WhatsAppie (grupa „Sygnał”), także gdy aplikacja jest zamknięta.</p>'
+    : st.srv === false ? '<div class="card warnc"><h3>Serwer Sygnału nie odpowiada</h3><p>Pozycje są teraz pilnowane tylko przy otwartej aplikacji. Jeśli serwer nie jest jeszcze zainstalowany, wpisz na VPS (Termius) jedną komendę:</p><p class="num cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</p><div class="btnrow"><button class="ghost" id="copyCmd">Kopiuj komendę</button><button class="ghost" id="resync">Sprawdź ponownie</button></div></div>' : '';
   $('#positions').innerHTML = (st.pos.length ? bg : '') + (st.pos.length ? st.pos.map(p => {
     const r = posRes(p);
     if (!r) return `<div class="pos"><div class="hd"><b>${esc(p.sym)}</b><span class="note">ładuję…</span></div></div>`;
@@ -305,23 +313,12 @@ function renderInfo() {
     <div class="setrow" style="margin-top:12px"><label>Dodaj inną monetę (symbol z Binance, np. TAO)<input id="addSym" autocapitalize="characters"></label><button class="ghost" id="addBtn">Dodaj</button></div>
     ${st.extra.length ? `<p class="note">Dodane: ${st.extra.map(x => `${esc(x)} <button class="chip" data-del="${esc(x)}">usuń</button>`).join(' ')}</p>` : ''}
     <h3 id="bg">Pilnowanie w tle i powiadomienia</h3>
-    <p>Gdy aplikacja jest otwarta, ceny odświeżają się co 30 sekund. Przy zamkniętej aplikacji serwer GitHuba co około 5 minut sprawdza rynek i Twoje pozycje, a wiadomość przychodzi na <b>WhatsApp, do grupy „Sygnał”</b> przez Gońca.</p>
-    <div class="card"><h3>Krok 1. Kanał w Gońcu (raz, na serwerze)</h3>
-      <ol><li>Na serwerze wpisz: <b class="num">sudo goniec kanal sygnal "Sygnał"</b> i skopiuj klucz (gon_…).</li>
-        <li>Na GitHubie: repo <b>sygnal</b> → Settings → Secrets and variables → Actions → <b>New repository secret</b>, dwa razy:<br>
-          <b class="num">GONIEC_URL</b> = <span class="num">https://188-68-247-201.sslip.io/goniec-api</span><br>
-          <b class="num">GONIEC_KLUCZ</b> = klucz z punktu 1</li></ol>
-</div>
-    <div class="card"><h3>Krok 2. Klucz do zapisu pozycji</h3>
-      <p>Po kliknięciu „Kupiłem” aplikacja zapisuje pozycję w repozytorium sygnal, a serwer ją stamtąd czyta. Potrzebny jest do tego klucz (token):</p>
-      <ol><li>Otwórz <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
-        <li>Token name: <b>sygnal</b>, Expiration: <b>1 year</b> (albo dłużej).</li>
-        <li>Repository access: <b>Only select repositories</b> i wybierz <b>sygnal</b>.</li>
-        <li>Permissions → Repository permissions → <b>Contents: Read and write</b>.</li>
-        <li><b>Generate token</b>, skopiuj go i wklej poniżej.</li></ol>
-      <div class="setrow"><label>Token (zaczyna się od github_pat_)<input id="tok" type="password" autocomplete="off" value="${esc(LS.get('ghToken', ''))}"></label><button class="primary" id="saveTok">Zapisz</button></div>
-      <p class="note" id="tokMsg">${LS.get('ghToken', '') ? 'Token zapisany.' : ''}</p>
-      <p class="note">Token zostaje tylko na tym telefonie i daje dostęp wyłącznie do repo sygnal. Do repo trafia moneta, data i cena zakupu, bez kwot.</p></div>
+    <p>Gdy aplikacja jest otwarta, ceny odświeżają się co 30 sekund. Gdy jest zamknięta, pilnuje serwer Sygnału na Twoim VPS: pozycje sprawdza co minutę, cały rynek co 5 minut, a wiadomości wysyła na <b>WhatsApp, do grupy „Sygnał”</b> przez Gońca. Po kliknięciu „Kupiłem” pozycja trafia na serwer sama.</p>
+    <div class="card"><h3>Instalacja serwera (raz)</h3>
+      <p>W Termiusie, na serwerze, wklej:</p>
+      <p class="num cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</p>
+      <button class="ghost wide" id="copyCmd">Kopiuj komendę</button>
+      <p class="note">Komenda sama zakłada grupę „Sygnał” w Gońcu. Gońca ani innych aplikacji nie zmienia. Stan serwera: <b>${st.srv === true ? 'działa ✓' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</b></p></div>
     <p class="note">Co przychodzi: <b>👀 Możliwy KUP</b> (w ciągu dnia, gdy cena przebija poziom wybicia), <b>🟢 KUP</b> (potwierdzony po zamknięciu dnia), <b>✅ Pilnuję</b> (po „Kupiłem”), <b>💰</b> zysk +20/50/100%, <b>⚠️ UWAGA</b>, a potem częściej: ruch ceny o 2% i ostrzeżenie „tuż nad stopem”, na koniec <b>🚨 SPRZEDAJ</b>. Dochodzi jeszcze zmiana kierunku całego rynku.</p>
     <button class="ghost wide" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia w aplikacji włączone ✓' : 'Włącz też powiadomienia w samej aplikacji'}</button>
     <p class="note" style="margin-top:22px">To narzędzie pokazuje wyniki reguł na historii. Przeszłość nie gwarantuje przyszłości, a krypto potrafi spaść o połowę w kilka tygodni. Wchodź kwotami, których stratę zniesiesz.</p>
@@ -355,9 +352,8 @@ document.addEventListener('click', async e => {
   else if (t.dataset.sell) openSell(t.dataset.sell);
   else if (t.hasAttribute('data-close')) t.closest('dialog').close();
   else if (t.id === 'refresh') load();
-  else if (t.id === 'resync') { t.textContent = 'Wysyłam…'; await syncPositions(); renderWallet(); }
-  else if (t.id === 'saveTok') { const v = $('#tok').value.trim(); LS.set('ghToken', v); t.textContent = 'Sprawdzam…'; const r = await syncPositions();
-    $('#tokMsg').textContent = r === 'ok' ? 'Działa ✓ Pozycje wysłane. Za chwilę dostaniesz na WhatsAppie potwierdzenie „Pilnuję…”.' : r === 'off' ? 'Token usunięty.' : 'Nie działa (' + r + '). Sprawdź, czy token ma dostęp do repo sygnal i uprawnienie Contents: Read and write.'; t.textContent = 'Zapisz'; }
+  else if (t.id === 'copyCmd') { try { await navigator.clipboard.writeText('curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash'); t.textContent = 'Skopiowano ✓'; } catch { t.textContent = 'Zaznacz komendę i skopiuj ręcznie'; } }
+  else if (t.id === 'resync') { t.textContent = 'Sprawdzam…'; await serverHello(); if (st.srv) await syncPositions(); renderWallet(); }
   else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; LS.set('settings', st.set); analyzeAll(); t.textContent = 'Zapisano'; }
   else if (t.id === 'addBtn') { const s = $('#addSym').value.trim().toUpperCase().replace(/USDT$/, ''); if (!s) return;
     try { st.candles[s] = await klines(s); st.extra = [...new Set([...st.extra, s])]; LS.set('extra', st.extra); analyzeAll(); renderInfo(); } catch { $('#addSym').value = ''; $('#addSym').placeholder = 'Nie ma pary ' + s + '/USDT'; } }
@@ -379,7 +375,7 @@ $('#buyForm').addEventListener('submit', e => {
   e.preventDefault();
   const pricePln = +$('#buyPrice').value, date = new Date($('#buyDate').value).getTime() || Date.now();
   st.pos.push({ id: Date.now().toString(36), sym: buySym, date, pricePln, priceUsd: pricePln / st.rate, amountPln: +$('#buyAmt').value || null });
-  LS.set('pos', st.pos); $('#buyDlg').close(); route(); syncPositions().then(x => x === 'off' && (location.hash = 'wallet'));
+  LS.set('pos', st.pos); $('#buyDlg').close(); route(); syncPositions(); location.hash = 'wallet';
 });
 function openSell(id) {
   sellId = id; const p = st.pos.find(x => x.id === id); if (!p) return;
@@ -395,7 +391,7 @@ $('#sellForm').addEventListener('submit', e => {
 });
 
 // start
-route(); load();
+route(); load().then(serverHello).then(() => route(true));
 setInterval(liveTick, 30e3);
 setInterval(() => { if (document.visibilityState === 'visible') load(); }, 10 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - st.loadedAt > 5 * 60e3) load(); });

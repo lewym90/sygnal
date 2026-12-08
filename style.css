@@ -132,3 +132,4 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-o
 .info a{color:var(--blue);overflow-wrap:anywhere}
 .info ol{padding-left:22px;color:#c9d0da}.info ol li{margin:4px 0}
 details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+.cmd{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:normal!important;overflow-wrap:anywhere;font-size:13px}
