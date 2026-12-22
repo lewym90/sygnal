@@ -36,6 +36,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
     <symbol id="i-bear" viewBox="0 0 24 24"><path d="M3 7l5 5 4-3 9 8M21 12v5h-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8V4M9 13v2M15 13v2M1.8 13v3M22.2 13v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </defs>
 </svg>
@@ -47,6 +48,7 @@
       <button data-v="market"><svg><use href="#i-market"/></svg>Rynek</button>
       <button data-v="btc"><svg><use href="#i-pulse"/></svg>Odwrócenie rynku</button>
       <button data-v="wallet"><svg><use href="#i-wallet"/></svg>Portfel<span class="badge" hidden></span></button>
+      <button data-v="bot"><svg><use href="#i-bot"/></svg>Bot (próba)</button>
       <button data-v="info"><svg><use href="#i-info"/></svg>Jak to działa</button>
     </nav>
     <div class="side-foot" id="sideFoot"></div>
@@ -63,6 +65,7 @@
       <section id="v-coin" class="view" hidden></section>
       <section id="v-btc" class="view" hidden></section>
       <section id="v-wallet" class="view" hidden></section>
+      <section id="v-bot" class="view" hidden></section>
       <section id="v-info" class="view" hidden></section>
     </main>
   </div>
@@ -71,6 +74,7 @@
 <nav class="tabs">
   <button data-v="market"><svg><use href="#i-market"/></svg>Rynek</button>
   <button data-v="wallet"><svg><use href="#i-wallet"/></svg>Portfel<span class="badge" hidden></span></button>
+  <button data-v="bot"><svg><use href="#i-bot"/></svg>Bot</button>
   <button data-v="info"><svg><use href="#i-info"/></svg>Jak to działa</button>
 </nav>
 

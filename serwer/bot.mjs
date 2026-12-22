@@ -1,0 +1,101 @@
+// Bot-pośrednik na próbę: prawdziwe ceny i transakcje z Revolut X, WIRTUALNE 500 zł. Bez kluczy, bez prawdziwych zleceń.
+// Osobna usługa (sygnal-bot): nawet gdy padnie, pilnowanie pozycji działa dalej.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Silnik, nowyWariant, podsumuj, dzienPL } from './bot-silnik.mjs';
+
+const DANE = process.env.SYGNAL_DANE || './dane';
+const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
+fs.mkdirSync(DANE, { recursive: true });
+const PLIK = path.join(DANE, 'bot.json');
+const KAPITAL_PLN = 500, CO_MS = 4000, GODZ_RAPORTU = 21, DNI_PROBY = 7;
+const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej' };
+const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
+const spij = ms => new Promise(r => setTimeout(r, ms));
+const pobierz = async u => { const r = await fetch(u, { signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; throw e; } return r.json(); };
+const zl = x => (Object.is(x, -0) || Math.abs(x) < 0.005 ? 0 : x).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('-', '−') + ' zł';
+const zn = x => (x >= 0.005 ? '+' : '') + zl(x);
+
+async function wyslij(tekst) {
+  if (!GONIEC_URL || !GONIEC_KLUCZ) { console.log('[bez Gońca]', tekst); return; }
+  try {
+    const r = await fetch(GONIEC_URL.replace(/\/$/, '') + '/wyslij', { method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { authorization: 'Bearer ' + GONIEC_KLUCZ, 'content-type': 'application/json' }, body: JSON.stringify({ tekst }) });
+    if (!r.ok) console.warn('Goniec', r.status);
+  } catch (e) { console.warn('Goniec błąd', e.message); }
+}
+async function kursy() {
+  try { const t = (await pobierz('https://api.coingecko.com/api/v3/simple/price?ids=usd-coin&vs_currencies=pln,eur'))['usd-coin']; if (t.pln > 1 && t.eur > 0.3) return { USD: t.pln, EUR: t.pln / t.eur }; } catch {}
+  const f = (await pobierz('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=PLN,USD')).rates; return { EUR: f.PLN, USD: f.PLN / f.USD };
+}
+
+let stan = null; try { stan = JSON.parse(fs.readFileSync(PLIK, 'utf8')); } catch {}
+const nowy = !stan;
+while (!stan) {
+  try {
+    const k = await kursy(), t = Date.now();
+    stan = { start: t, kurs: k, warianty: [['e10', 'EUR', 10], ['e20', 'EUR', 20], ['u10', 'USD', 10], ['u20', 'USD', 20]].map(([id, w, p]) => nowyWariant(id, w, p, KAPITAL_PLN / k[w], t)), raport: null, werdykt: false };
+  } catch (e) { console.warn('start:', e.message); await spij(15000); }
+}
+const silnik = new Silnik(stan.warianty);
+const zapisz = () => {
+  const widok = { start: stan.start, kapital: KAPITAL_PLN, dniProby: DNI_PROBY, czas: ost.czas, blad: ost.blad, warianty: stan.warianty.map(v => {
+    const k = stan.kurs[v.waluta], w = silnik.wartosc(v), p = podsumuj(v, w);
+    return { id: v.id, nazwa: NAZWY[v.id], wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
+      najlepsza: p.najlepsza && [p.najlepsza[0], p.najlepsza[1] * k], najgorsza: p.najgorsza && [p.najgorsza[0], p.najgorsza[1] * k], kupna: v.kupna, sprzedaze: v.sprzedaze, awaryjne: v.awaryjne, obrot: v.obrot * k,
+      dolek: v.dolek, wMonetach: p.wMonetach, pauza: !!v.stopDnia, dni: v.dni.slice(-30), punkty: v.punkty.map(([t, x]) => [t, +(x * k).toFixed(2)]), ostatnie: v.ostatnie.slice(-12).reverse().map(([t, m, r, c, kw, z]) => [t, m, r, c, kw * k, z * k]) };
+  }) };
+  fs.writeFileSync(PLIK + '.tmp', JSON.stringify(stan)); fs.renameSync(PLIK + '.tmp', PLIK);
+  const W = path.join(DANE, 'bot-widok.json'); fs.writeFileSync(W + '.tmp', JSON.stringify(widok)); fs.renameSync(W + '.tmp', W);
+};
+const ost = { czas: 0, blad: null, awaria: false };
+
+let krokCeny = {}, symbole = [], konf = 0, ukCache = null, nr = 0;
+async function konfiguracja() {
+  const d = await pobierz(RX + 'configuration/pairs?region=EEA'), p = d.data || d, bn = new Set((await pobierz(BN + 'ticker/price')).map(x => x.symbol));
+  const kc = {}, s = new Set(['BTC']);
+  for (const [k, x] of Object.entries(p)) { const [b, q] = k.split('/'); if ((q === 'EUR' || q === 'USD') && x.status === 'active' && +x.quote_step > 0 && bn.has(b + 'USDT')) { kc[k] = +x.quote_step; s.add(b); } }
+  if (Object.keys(kc).length < 20) throw new Error('mało par');
+  krokCeny = kc; symbole = [...new Set([...s].map(x => x + 'USDT').concat('EURUSDT', 'USDCUSDT'))]; konf = Date.now();
+}
+async function migawka() {
+  if (Date.now() - konf > 12 * 3600e3) { try { await konfiguracja(); } catch (e) { if (!konf) throw e; konf = Date.now() - 11 * 3600e3; } }
+  const [ue, uk, tr, bn] = await Promise.all([pobierz(RX + 'tickers?region=EEA'), ++nr % 2 || !ukCache ? pobierz(RX + 'tickers?region=UK') : ukCache, // co drugi raz: mniej transferu
+    pobierz(RX + 'last-trades?region=EEA'),
+    pobierz(BN + 'ticker/bookTicker?symbols=' + encodeURIComponent(JSON.stringify(symbole)))]);
+  ukCache = uk;
+  const t = Date.now(), B = Object.fromEntries(bn.map(x => [x.symbol, (+x.bidPrice + +x.askPrice) / 2])), usdc = B.USDCUSDT, ref = {};
+  if (!(usdc > 0.9 && B.EURUSDT > 0.5 && B.BTCUSDT > 0)) throw new Error('brak kursów odniesienia');
+  for (const s in B) if (B[s] > 0) ref[s.slice(0, -4)] = B[s] / usdc;
+  const UK = Object.fromEntries(uk.data.map(x => [x.symbol, [+x.bid, +x.ask]])), pary = {};
+  for (const x of ue.data) if (krokCeny[x.symbol] && +x.bid > 0 && +x.ask > 0) pary[x.symbol] = { bid: +x.bid, ask: +x.ask, obrot: +x.quote_volume_24h, krok: krokCeny[x.symbol], uk: UK[x.symbol] || null };
+  silnik.krok({ t, pary, ref, eurusd: B.EURUSDT / usdc }, tr.data.map(x => ({ id: x.tid, t: Date.parse(x.tdt), para: x.aid + '/' + x.pc, cena: +x.p, ile: +x.q })));
+}
+
+const wiersze = f => stan.warianty.map(v => `${NAZWY[v.id]}: ${f(v)}`).join('\n');
+const wynikZl = v => podsumuj(v, silnik.wartosc(v)).zysk * stan.kurs[v.waluta];
+async function raporty() {
+  const t = Date.now(), d = dzienPL(t), g = +new Date(t).toLocaleString('en-GB', { timeZone: 'Europe/Warsaw', hour: '2-digit', hour12: false });
+  for (const v of stan.warianty) if (v.alarm) { v.alarm = null; await wyslij(`🤖 Bot (na niby)\n${NAZWY[v.id]}: strata 5% w jeden dzień. Hamulec zadziałał, dziś już nic nie kupuje.`); }
+  if (g < GODZ_RAPORTU || stan.raport === d || !silnik.poprz) return;
+  stan.raport = d; const dzien = Math.max(1, Math.round((t - stan.start) / 864e5));
+  await wyslij(`🤖 Bot na niby, dzień ${dzien}\n(każdy zaczął z 500 zł)\n\n${wiersze(v => `${zn(wynikZl(v))} łącznie, dziś ${zn((silnik.wartosc(v) - v.dzien.od) * stan.kurs[v.waluta])}`)}`);
+  if (!stan.werdykt && t - stan.start > DNI_PROBY * 864e5 - 6 * 3600e3) {
+    stan.werdykt = true;
+    const ok = stan.warianty.filter(v => { const p = podsumuj(v, silnik.wartosc(v)); return p.zysk > 0 && p.bezNajlepszej > 0 && v.dni.filter(x => x.r > 0).length >= v.dni.length * 0.6; });
+    await wyslij(ok.length ? `🤖 Koniec tygodnia próby\nWarunki spełnił: ${ok.map(v => `${NAZWY[v.id]} (${zn(wynikZl(v))})`).join(', ')}.\nWarunki: zysk, zysk także bez najlepszej monety i większość dni na plusie. Napisz do Claude, zdecydujecie co dalej.`
+      : '🤖 Koniec tygodnia próby\nŻaden wariant nie spełnił warunków (zysk, zysk także bez najlepszej monety, większość dni na plusie). Nie wkładaj w to prawdziwych pieniędzy.');
+  }
+}
+
+if (nowy) await wyslij(`🤖 Bot wystartował na niby\nKażdy z 4 wariantów ma wirtualne 500 zł i handluje po prawdziwych cenach z Revolut X. Twoich pieniędzy nie rusza. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00.`);
+let bledy = 0, zapis = 0, punkt = stan.warianty[0].punkty.at(-1)[0], ok = Date.now();
+for (;;) {
+  const t0 = Date.now();
+  try { await migawka(); bledy = 0; ok = ost.czas = Date.now(); ost.blad = null; if (ost.awaria) { ost.awaria = false; await wyslij('🤖 Bot znów ma dane i działa.'); } }
+  catch (e) { bledy++; ost.blad = e.message; if (bledy % 20 === 1) console.warn('migawka:', e.message); }
+  if (t0 - ok > 3600e3 && !ost.awaria) { ost.awaria = true; await wyslij('🤖 Bot od godziny nie ma danych z giełdy. Czeka i spróbuje sam wrócić.'); }
+  if (silnik.poprz && t0 - punkt >= 10 * 60e3) { punkt = t0; for (const v of stan.warianty) { v.punkty.push([t0, silnik.wartosc(v)]); if (v.punkty.length > 2100) v.punkty.splice(1, v.punkty.length - 2000); } }
+  if (silnik.poprz && t0 - zapis > 30e3) { zapis = t0; try { await raporty(); zapisz(); } catch (e) { console.warn('zapis:', e.message); } }
+  await spij(Math.max(500, (bledy ? Math.min(60000, CO_MS * 2 ** Math.min(bledy, 5)) : CO_MS) - (Date.now() - t0)));
+}

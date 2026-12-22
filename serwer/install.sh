@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Instaluje (albo aktualizuje) serwer Sygnału obok istniejących aplikacji.
 # Dodaje tylko: /opt/sygnal (własny Node + kod), /var/lib/sygnal (pozycje i stan), /etc/sygnal.env,
-# użytkownika systemowego sygnal, usługę sygnal i własną trasę /etc/caddy/conf.d/sygnal.caddy.
+# użytkownika systemowego sygnal, usługi sygnal i sygnal-bot oraz własną trasę /etc/caddy/conf.d/sygnal.caddy.
 # Z Gońca korzysta tylko przez jego polecenie: zakłada kanał „sygnal” (grupa WhatsApp „Sygnał”). Gońca nie zmienia.
 # Uruchomienie: curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash
 set -euo pipefail
@@ -95,6 +95,30 @@ MemoryMax=400M
 WantedBy=multi-user.target
 EOF
 
+# --- bot na próbę (osobna usługa, wirtualne pieniądze, bez kluczy do Revoluta) ---
+cat > /etc/systemd/system/sygnal-bot.service <<EOF
+[Unit]
+Description=Sygnał — bot na próbę (wirtualne 500 zł)
+After=network-online.target goniec.service
+[Service]
+User=sygnal
+Group=sygnal
+EnvironmentFile=$ENVF
+WorkingDirectory=$DIR/app/serwer
+ExecStart=$NODE --no-warnings $DIR/app/serwer/bot.mjs
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=$DANE
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=300M
+CPUQuota=50%
+[Install]
+WantedBy=multi-user.target
+EOF
+
 # --- polecenie aktualizacji ---
 cat > /usr/local/bin/sygnal-aktualizuj <<'EOF'
 #!/usr/bin/env bash
@@ -111,6 +135,8 @@ if ! caddy validate --config "$CF" --adapter caddyfile >/dev/null 2>&1; then rm 
 systemctl daemon-reload
 systemctl enable sygnal >/dev/null 2>&1
 systemctl restart sygnal
+systemctl enable sygnal-bot >/dev/null 2>&1 || true
+systemctl restart sygnal-bot || echo "UWAGA: bot na próbę nie wystartował (reszta działa). Dziennik: journalctl -u sygnal-bot -n 30"
 if ! systemctl reload caddy; then
   rm -f "$SC"; systemctl reload caddy 2>/dev/null || true
   echo "STOP: Caddy nie przeładował konfiguracji. Wycofałem trasę Sygnału, Twoje aplikacje działają jak wcześniej."; exit 2

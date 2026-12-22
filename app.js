@@ -161,7 +161,7 @@ function spark(d, n = 30) {
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }
 const flash = s => st.flash?.[s] ? (st.flash[s] > 0 ? ' flash-up' : ' flash-dn') : '';
-const TITLES = { market: 'Rynek', coin: 'Szczegóły', btc: 'Odwrócenie rynku', wallet: 'Portfel', info: 'Jak to działa' };
+const TITLES = { market: 'Rynek', coin: 'Szczegóły', btc: 'Odwrócenie rynku', wallet: 'Portfel', info: 'Jak to działa', bot: 'Bot (próba)' };
 
 // ---------- Rynek ----------
 const ORDER = { KUP: 0, BLISKO: 1, CZEKAJ: 2, 'SŁABA': 3, 'RYNEK SPADA': 4 };
@@ -427,6 +427,40 @@ function renderWallet() {
     <h2 class="sec">Historia sprzedanych</h2>
     ${st.hist.length ? `<div class="card"><table class="trades"><thead><tr><th>Moneta</th><th>Kupione</th><th>Sprzedane</th><th>Wynik</th></tr></thead><tbody>${st.hist.slice().reverse().map(h => `<tr><td>${esc(h.sym)}</td><td>${dateStr(h.date)}</td><td>${dateStr(h.sold)}</td><td class="num ${cls(h.ret)}">${pct(h.ret)}${h.amountPln ? ` · ${zl(h.amountPln * h.ret)}` : ''}</td></tr>`).join('')}</tbody></table>${tot ? `<div class="total"><span>Suma</span><span class="num ${cls(tot)}">${tot > 0 ? '+' : ''}${zl(tot)}</span></div>` : ''}</div>` : '<div class="empty">Jeszcze nic nie sprzedałeś.</div>'}`;
 }
+// ---------- Bot na próbę ----------
+const zl2 = x => { const v = Math.abs(x) < 0.005 ? 0 : x; return (v > 0 ? '+' : '') + v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł'; };
+const pct2 = x => { const v = Math.abs(x) < 0.00005 ? 0 : x; return (v > 0 ? '+' : '') + (v * 100).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%'; };
+async function loadBot() {
+  if (st.botBusy) return; st.botBusy = true;
+  try { const r = await fetch(SERWER + '/bot', { signal: AbortSignal.timeout(15000) }); st.bot = r.status === 404 ? { brak: true } : r.ok ? await r.json() : { off: true }; } catch { st.bot = { off: true }; }
+  st.botBusy = false; if (location.hash === '#bot') renderBot();
+}
+function botLine(p, base) {
+  if (p.length < 2) return '<p class="sub" style="margin:0">Wykres pojawi się po kilkunastu minutach pracy.</p>';
+  const ys = p.map(x => x[1]), lo = Math.min(base, ...ys), hi = Math.max(base, ...ys), r = hi - lo || 1, t0 = p[0][0], T = p.at(-1)[0] - t0 || 1;
+  const y = v => 86 - (v - lo) / r * 80, pts = p.map(([t, v]) => `${((t - t0) / T * 300).toFixed(1)},${y(v).toFixed(1)}`).join(' '), c = ys.at(-1) >= base ? 'var(--buy)' : 'var(--sell)';
+  return `<svg class="botline" viewBox="0 0 300 92" preserveAspectRatio="none" role="img" aria-label="Wartość w czasie"><line x1="0" x2="300" y1="${y(base)}" y2="${y(base)}" stroke="rgba(255,255,255,.28)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function renderBot() {
+  const el = $('#v-bot'), b = st.bot;
+  if (!b) { el.innerHTML = '<div class="skel"></div>'; return; }
+  if (b.off) { el.innerHTML = '<div class="empty">Serwer Sygnału nie odpowiada. Spróbuj odświeżyć za chwilę.</div>'; return; }
+  if (b.brak) { el.innerHTML = '<div class="card"><h3>Bot jeszcze nie działa</h3><p style="margin:0 0 10px">Zaktualizuj serwer, a bot sam wystartuje z wirtualnymi 500 zł:</p><div class="cmd">sudo sygnal-aktualizuj</div></div>'; return; }
+  const dz = Math.min(b.dniProby, Math.floor((Date.now() - b.start) / 864e5) + 1), po = Date.now() - b.start > b.dniProby * 864e5, stare = Date.now() - b.czas > 5 * 60e3;
+  st.botV = b.warianty.some(v => v.id === st.botV) ? st.botV : b.warianty[0].id;
+  const v = b.warianty.find(x => x.id === st.botV), godz = t => new Date(t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }), kto = m => esc(m[0]) + ' ' + zl2(m[1]);
+  el.innerHTML = `<div class="srv ${stare ? 'bad' : 'ok'}"><span class="si">${ic(stare ? 'alert' : 'check')}</span><div><b>${stare ? 'Bot nie ma świeżych danych' : 'Bot działa na niby'}${po ? '' : ` · dzień ${dz} z ${b.dniProby}`}</b><div class="sub">Prawdziwe ceny z Revolut X, wirtualne ${b.kapital} zł na każdy wariant. Twoich pieniędzy nie rusza.</div></div></div>
+    <h2 class="sec">Cztery warianty</h2>
+    <div class="botgrid">${b.warianty.map(x => `<button class="botv ${x.id === v.id ? 'on' : ''}" data-bot="${esc(x.id)}" aria-pressed="${x.id === v.id}"><span>${esc(x.nazwa)}</span><b class="num ${cls(Math.round(x.zysk * 100))}">${zl2(x.zysk)}</b><small class="num">${pct2(x.pct)}</small></button>`).join('')}</div>
+    <div class="grid-c" style="margin-top:14px"><div class="col"><div class="card"><h3>${esc(v.nazwa)}: wartość ${zl2(v.wartosc).replace('+', '')}</h3>${botLine(v.punkty.concat([[b.czas || b.start, v.wartosc]]), b.kapital)}
+      <div class="tiles"><div><b class="num ${cls(Math.round(v.dzis * 1e4))}">${pct2(v.dzis)}</b><span>dzisiaj${v.pauza ? ' (hamulec: nie kupuje)' : ''}</span></div><div><b class="num">${v.kupna + v.sprzedaze + v.awaryjne}</b><span>transakcji, w tym ${v.awaryjne} awaryjnych</span></div><div><b class="num">${pct2(v.dolek)}</b><span>najgłębszy spadek</span></div><div><b class="num">${Math.round(v.wMonetach * 100)}%</b><span>teraz w monetach</span></div>
+      <div class="wide"><b class="num ${cls(Math.round(v.bezNajlepszej * 100))}">${zl2(v.bezNajlepszej)}</b><span>wynik bez najlepszej monety: jeśli jest na minusie, zysk to przypadek jednej monety</span></div></div>
+      ${v.najlepsza ? `<p class="sub" style="margin:12px 0 0">Najlepsza: ${kto(v.najlepsza)} · najgorsza: ${kto(v.najgorsza)}</p>` : ''}</div></div>
+    <div class="col"><div class="card"><h3>Ostatnie transakcje</h3>${v.ostatnie.length ? `<table class="trades"><thead><tr><th>Godz.</th><th>Para</th><th>Co</th><th>Kwota</th><th>Wynik</th></tr></thead><tbody>${v.ostatnie.map(([t, m, r, , kw, z]) => `<tr><td>${godz(t)}</td><td>${esc(m)}</td><td>${{ K: 'kupno', S: 'sprzedaż', A: 'awaryjna' }[r]}</td><td class="num">${zl2(kw).replace('+', '')}</td><td class="num ${r === 'K' ? '' : cls(Math.round(z * 100))}">${r === 'K' ? '–' : zl2(z)}</td></tr>`).join('')}</tbody></table>` : '<p class="sub" style="margin:0">Jeszcze żadnej. Pierwsze zwykle pojawiają się w ciągu kilku minut.</p>'}</div>
+    <div class="card"><h3>Jak to działa</h3><p style="margin:0 0 10px">Bot wystawia kupno trochę taniej i sprzedaż trochę drożej, a zarabia na różnicy. „Częściej” zadowala się mniejszą różnicą, „ostrożniej” czeka na większą.</p>
+      <p style="margin:0"><b>Prawdziwe pieniądze dopiero gdy po tygodniu</b> wariant jest na plusie, także bez najlepszej monety, i większość dni była zyskowna.</p></div></div></div>`;
+}
+
 function sideFoot() {
   const el = $('#sideFoot'); if (!el) return;
   el.innerHTML = `<div><span class="dot" style="background:${st.srv ? 'var(--buy)' : st.srv === false ? 'var(--warn)' : 'var(--mute)'}"></span>Serwer: ${st.srv ? 'online' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</div>
@@ -479,7 +513,7 @@ function renderInfo() {
 // ---------- nawigacja ----------
 function route(soft) {
   const h = location.hash.slice(1);
-  const v = h.startsWith('coin-') ? 'coin' : ['wallet', 'info', 'btc'].includes(h) ? h : 'market';
+  const v = h.startsWith('coin-') ? 'coin' : ['wallet', 'info', 'btc', 'bot'].includes(h) ? h : 'market';
   if (soft && v === 'info') { sideFoot(); return; }
   document.querySelectorAll('.view').forEach(el => el.hidden = el.id !== 'v-' + v);
   const tabV = v === 'coin' ? 'market' : v;
@@ -491,11 +525,13 @@ function route(soft) {
   if (v === 'wallet' || st.loadedAt) renderWallet();
   if (v === 'info') renderInfo();
   if (v === 'btc') renderBtc();
+  if (v === 'bot') { if (!soft || !st.bot) { renderBot(); loadBot(); } }
   if (v !== 'coin') ro?.disconnect();
   if (v !== 'btc') roB?.disconnect();
   sideFoot(); st.flash = null;
 }
 
+setInterval(() => { if (location.hash === '#bot' && !document.hidden) loadBot(); }, 30e3);
 addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
 
 document.addEventListener('click', async e => {
@@ -505,11 +541,12 @@ document.addEventListener('click', async e => {
   else if (t.dataset.sym) location.hash = 'coin-' + t.dataset.sym;
   else if (t.hasAttribute('data-back')) history.length > 1 ? history.back() : (location.hash = '');
   else if (t.dataset.f) { st.filter = t.dataset.f; renderMarket(); }
+  else if (t.dataset.bot) { st.botV = t.dataset.bot; renderBot(); }
   else if (t.dataset.range) { st.range = +t.dataset.range; route(); }
   else if (t.dataset.buy) openBuy(t.dataset.buy);
   else if (t.dataset.sell) openSell(t.dataset.sell);
   else if (t.hasAttribute('data-close')) t.closest('dialog').close();
-  else if (t.id === 'refresh') load();
+  else if (t.id === 'refresh') { load(); if (location.hash === '#bot') loadBot(); }
   else if (t.id === 'copyCmd') { try { await navigator.clipboard.writeText('curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash'); t.textContent = 'Skopiowano ✓'; } catch { t.textContent = 'Zaznacz komendę i skopiuj ręcznie'; } }
   else if (t.id === 'resync') { t.textContent = 'Sprawdzam…'; await serverHello(); if (st.srv) await syncPositions(); renderWallet(); }
   else if (t.id === 'saveFee') { st.set.feePct = +$('#fee').value || 1.75; st.set.capital = +$('#cap').value || 0; LS.set('settings', st.set); syncPositions(); load(); }

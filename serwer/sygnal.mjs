@@ -61,6 +61,7 @@ http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), ostatnio });
   if (req.method === 'GET' && p === '/pozycje') return odp(200, pozycje);
+  if (req.method === 'GET' && p === '/bot') return odp(200, czytaj('bot-widok.json', { brak: true }));
   if (req.method === 'PUT' && p === '/pozycje') {
     if (req.headers['x-sygnal'] !== '1') return odp(403, { ok: false });
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress, t = Date.now();
