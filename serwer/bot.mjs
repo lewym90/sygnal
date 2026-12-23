@@ -12,7 +12,7 @@ const KAPITAL_PLN = 500, CO_MS = 4000, GODZ_RAPORTU = 21, DNI_PROBY = 7;
 const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej' };
 const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
 const spij = ms => new Promise(r => setTimeout(r, ms));
-const pobierz = async u => { const r = await fetch(u, { signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; throw e; } return r.json(); };
+const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; throw e; } return r.json(); };
 const zl = x => (Object.is(x, -0) || Math.abs(x) < 0.005 ? 0 : x).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('-', '−') + ' zł';
 const zn = x => (x >= 0.005 ? '+' : '') + zl(x);
 
@@ -29,13 +29,17 @@ async function kursy() {
   const f = (await pobierz('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=PLN,USD')).rates; return { EUR: f.PLN, USD: f.PLN / f.USD };
 }
 
+// dopóki bot nie ruszy, aplikacja ma pokazać powód, a nie pusty ekran
+const naStart = blad => { try { const W = path.join(DANE, 'bot-widok.json'); fs.writeFileSync(W + '.tmp', JSON.stringify({ brak: true, startuje: true, czas: Date.now(), blad })); fs.renameSync(W + '.tmp', W); } catch (e) { console.warn('widok:', e.message); } };
+const opis = e => e.message + (e.cause?.code ? ' (' + e.cause.code + ')' : '');
 let stan = null; try { stan = JSON.parse(fs.readFileSync(PLIK, 'utf8')); } catch {}
 const nowy = !stan;
+if (nowy) naStart(null);
 while (!stan) {
   try {
     const k = await kursy(), t = Date.now();
     stan = { start: t, kurs: k, warianty: [['e10', 'EUR', 10], ['e20', 'EUR', 20], ['u10', 'USD', 10], ['u20', 'USD', 20]].map(([id, w, p]) => nowyWariant(id, w, p, KAPITAL_PLN / k[w], t)), raport: null, werdykt: false };
-  } catch (e) { console.warn('start:', e.message); await spij(15000); }
+  } catch (e) { console.warn('start:', opis(e)); naStart(opis(e)); await spij(15000); }
 }
 const silnik = new Silnik(stan.warianty);
 const zapisz = () => {
@@ -93,7 +97,7 @@ let bledy = 0, zapis = 0, punkt = stan.warianty[0].punkty.at(-1)[0], ok = Date.n
 for (;;) {
   const t0 = Date.now();
   try { await migawka(); bledy = 0; ok = ost.czas = Date.now(); ost.blad = null; if (ost.awaria) { ost.awaria = false; await wyslij('🤖 Bot znów ma dane i działa.'); } }
-  catch (e) { bledy++; ost.blad = e.message; if (bledy % 20 === 1) console.warn('migawka:', e.message); }
+  catch (e) { bledy++; ost.blad = opis(e); if (bledy % 20 === 1) console.warn('migawka:', ost.blad); if (!silnik.poprz) naStart(ost.blad); }
   if (t0 - ok > 3600e3 && !ost.awaria) { ost.awaria = true; await wyslij('🤖 Bot od godziny nie ma danych z giełdy. Czeka i spróbuje sam wrócić.'); }
   if (silnik.poprz && t0 - punkt >= 10 * 60e3) { punkt = t0; for (const v of stan.warianty) { v.punkty.push([t0, silnik.wartosc(v)]); if (v.punkty.length > 2100) v.punkty.splice(1, v.punkty.length - 2000); } }
   if (silnik.poprz && t0 - zapis > 30e3) { zapis = t0; try { await raporty(); zapisz(); } catch (e) { console.warn('zapis:', e.message); } }

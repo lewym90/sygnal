@@ -445,6 +445,7 @@ function renderBot() {
   const el = $('#v-bot'), b = st.bot;
   if (!b) { el.innerHTML = '<div class="skel"></div>'; return; }
   if (b.off) { el.innerHTML = '<div class="empty">Serwer Sygnału nie odpowiada. Spróbuj odświeżyć za chwilę.</div>'; return; }
+  if (b.startuje) { el.innerHTML = `<div class="card"><h3>Bot startuje</h3><p style="margin:0">${b.blad ? 'Nie może pobrać danych i próbuje dalej. Powód: ' + esc(b.blad) : 'Pierwsze dane pojawią się w ciągu minuty.'}</p></div>`; return; }
   if (b.brak) { el.innerHTML = '<div class="card"><h3>Bot jeszcze nie działa</h3><p style="margin:0 0 10px">Zaktualizuj serwer, a bot sam wystartuje z wirtualnymi 500 zł:</p><div class="cmd">sudo sygnal-aktualizuj</div></div>'; return; }
   const dz = Math.min(b.dniProby, Math.floor((Date.now() - b.start) / 864e5) + 1), po = Date.now() - b.start > b.dniProby * 864e5, stare = Date.now() - b.czas > 5 * 60e3;
   st.botV = b.warianty.some(v => v.id === st.botV) ? st.botV : b.warianty[0].id;
