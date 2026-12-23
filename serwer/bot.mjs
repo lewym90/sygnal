@@ -12,9 +12,20 @@ const KAPITAL_PLN = 500, CO_MS = 4000, GODZ_RAPORTU = 21, DNI_PROBY = 7;
 const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej' };
 const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
 const spij = ms => new Promise(r => setTimeout(r, ms));
-const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; throw e; } return r.json(); };
+const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; e.czekaj = +r.headers.get('retry-after') || 0; throw e; } return r.json(); };
 const zl = x => (Object.is(x, -0) || Math.abs(x) < 0.005 ? 0 : x).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('-', '−') + ' zł';
 const zn = x => (x >= 0.005 ? '+' : '') + zl(x);
+
+// Revolut X: zapytania po kolei, co najmniej 1,2 s odstępu (limit to ok. 1 na sekundę); po 429 czeka tyle, ile każe giełda (podaje ms)
+let nastepne = 0;
+async function rx(sciezka) {
+  for (let i = 0; ; i++) {
+    const za = nastepne - Date.now(); if (za > 0) await spij(za);
+    nastepne = Date.now() + 1200;
+    try { return await pobierz(RX + sciezka); }
+    catch (e) { if (e.kod !== 429 || i >= 2) throw e; nastepne = Date.now() + Math.min(10000, Math.max(1200, e.czekaj + 300)); }
+  }
+}
 
 async function wyslij(tekst) {
   if (!GONIEC_URL || !GONIEC_KLUCZ) { console.log('[bez Gońca]', tekst); return; }
@@ -56,7 +67,7 @@ const ost = { czas: 0, blad: null, awaria: false };
 
 let krokCeny = {}, symbole = [], konf = 0, ukCache = null, nr = 0;
 async function konfiguracja() {
-  const d = await pobierz(RX + 'configuration/pairs?region=EEA'), p = d.data || d, bn = new Set((await pobierz(BN + 'ticker/price')).map(x => x.symbol));
+  const d = await rx('configuration/pairs?region=EEA'), p = d.data || d, bn = new Set((await pobierz(BN + 'ticker/price')).map(x => x.symbol));
   const kc = {}, s = new Set(['BTC']);
   for (const [k, x] of Object.entries(p)) { const [b, q] = k.split('/'); if ((q === 'EUR' || q === 'USD') && x.status === 'active' && +x.quote_step > 0 && bn.has(b + 'USDT')) { kc[k] = +x.quote_step; s.add(b); } }
   if (Object.keys(kc).length < 20) throw new Error('mało par');
@@ -64,10 +75,10 @@ async function konfiguracja() {
 }
 async function migawka() {
   if (Date.now() - konf > 12 * 3600e3) { try { await konfiguracja(); } catch (e) { if (!konf) throw e; konf = Date.now() - 11 * 3600e3; } }
-  const [ue, uk, tr, bn] = await Promise.all([pobierz(RX + 'tickers?region=EEA'), ++nr % 2 || !ukCache ? pobierz(RX + 'tickers?region=UK') : ukCache, // co drugi raz: mniej transferu
-    pobierz(RX + 'last-trades?region=EEA'),
-    pobierz(BN + 'ticker/bookTicker?symbols=' + encodeURIComponent(JSON.stringify(symbole)))]);
-  ukCache = uk;
+  if (++nr % 2 || !ukCache) ukCache = await rx('tickers?region=UK'); // co drugi raz: mniej transferu
+  const uk = ukCache, tr = await rx('last-trades?region=EEA');
+  // ceny na końcu i razem z Binance, żeby były z tej samej chwili
+  const [ue, bn] = await Promise.all([rx('tickers?region=EEA'), pobierz(BN + 'ticker/bookTicker?symbols=' + encodeURIComponent(JSON.stringify(symbole)))]);
   const t = Date.now(), B = Object.fromEntries(bn.map(x => [x.symbol, (+x.bidPrice + +x.askPrice) / 2])), usdc = B.USDCUSDT, ref = {};
   if (!(usdc > 0.9 && B.EURUSDT > 0.5 && B.BTCUSDT > 0)) throw new Error('brak kursów odniesienia');
   for (const s in B) if (B[s] > 0) ref[s.slice(0, -4)] = B[s] / usdc;
