@@ -3,13 +3,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Silnik, nowyWariant, podsumuj, dzienPL } from './bot-silnik.mjs';
+import { Lowca, nowyLowca, zakres } from './bot-lowca.mjs';
 
 const DANE = process.env.SYGNAL_DANE || './dane';
 const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
 fs.mkdirSync(DANE, { recursive: true });
 const PLIK = path.join(DANE, 'bot.json');
-const KAPITAL_PLN = 500, CO_MS = 4000, GODZ_RAPORTU = 21, DNI_PROBY = 7;
-const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej' };
+const KAPITAL_PLN = 500, CO_MS = 4000, GODZ_RAPORTU = 21, DNI_PROBY = 7, DNI_LOWCY = 30;
+const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej' };
 const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
 const spij = ms => new Promise(r => setTimeout(r, ms));
 const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; e.czekaj = +r.headers.get('retry-after') || 0; throw e; } return r.json(); };
@@ -53,10 +54,12 @@ while (!stan) {
   } catch (e) { console.warn('start:', opis(e)); naStart(opis(e)); await spij(15000); }
 }
 const silnik = new Silnik(stan.warianty);
+stan.lowcy ??= [['l5', 5, 20e6], ['l4', 4, 5e6]].map(([id, K, o]) => nowyLowca(id, K, o, KAPITAL_PLN / stan.kurs.USD, Date.now()));
+const lowca = new Lowca(silnik, stan.lowcy), wszystkie = [...stan.warianty, ...stan.lowcy];
 const zapisz = () => {
-  const widok = { start: stan.start, kapital: KAPITAL_PLN, dniProby: DNI_PROBY, czas: ost.czas, blad: ost.blad, warianty: stan.warianty.map(v => {
+  const widok = { start: stan.start, kapital: KAPITAL_PLN, dniProby: DNI_PROBY, czas: ost.czas, blad: ost.blad, dniLowcy: DNI_LOWCY, warianty: wszystkie.map(v => {
     const k = stan.kurs[v.waluta], w = silnik.wartosc(v), p = podsumuj(v, w);
-    return { id: v.id, nazwa: NAZWY[v.id], wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
+    return { id: v.id, nazwa: NAZWY[v.id], lowca: !!v.K, start: v.start, czeka: v.K ? lowca.czeka(v) : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
       najlepsza: p.najlepsza && [p.najlepsza[0], p.najlepsza[1] * k], najgorsza: p.najgorsza && [p.najgorsza[0], p.najgorsza[1] * k], kupna: v.kupna, sprzedaze: v.sprzedaze, awaryjne: v.awaryjne, obrot: v.obrot * k,
       dolek: v.dolek, wMonetach: p.wMonetach, pauza: !!v.stopDnia, dni: v.dni.slice(-30), punkty: v.punkty.map(([t, x]) => [t, +(x * k).toFixed(2)]), ostatnie: v.ostatnie.slice(-12).reverse().map(([t, m, r, c, kw, z]) => [t, m, r, c, kw * k, z * k]) };
   }) };
@@ -73,6 +76,19 @@ async function konfiguracja() {
   if (Object.keys(kc).length < 20) throw new Error('mało par');
   krokCeny = kc; symbole = [...new Set([...s].map(x => x + 'USDT').concat('EURUSDT', 'USDCUSDT'))]; konf = Date.now();
 }
+// raz na godzinę: godzinowe świece z Binance dla łowcy
+let swGodz = 0, swTrwa = false;
+async function godzinowe(usdc) {
+  const g = Math.floor(Date.now() / 3600e3); if (swTrwa || swGodz === g || Date.now() % 3600e3 < 5000 || (silnik.obserwacje['BTC/USD'] || 0) < 25) return;
+  swTrwa = true;
+  try {
+    const lista = Object.keys(krokCeny).filter(k => k.endsWith('/USD') && !/^(USD|EUR|GBP|DAI|PYUSD|RLUSD|FDUSD|TUSD|PAXG|XAUT)/.test(k)).map(k => k.split('/')[0]), dane = {}; let bl = 0;
+    const praca = async () => { for (let s; (s = lista.pop());) try { const x = zakres((await pobierz(BN + `klines?symbol=${s}USDT&interval=1h&limit=500`)).filter(z => z[6] < Date.now())); if (x && x.t === (g - 1) * 3600e3) dane[s] = x; } catch { bl++; } };
+    await Promise.all(Array.from({ length: 6 }, praca));
+    if (Object.keys(dane).length > 20 && Math.floor(Date.now() / 3600e3) === g) { lowca.ustaw(dane, usdc, Date.now()); swGodz = g; }
+    if (bl) console.warn('świece godzinowe, błędów:', bl);
+  } finally { swTrwa = false; }
+}
 async function migawka() {
   if (Date.now() - konf > 12 * 3600e3) { try { await konfiguracja(); } catch (e) { if (!konf) throw e; konf = Date.now() - 11 * 3600e3; } }
   if (++nr % 2 || !ukCache) ukCache = await rx('tickers?region=UK'); // co drugi raz: mniej transferu
@@ -85,22 +101,27 @@ async function migawka() {
   const UK = Object.fromEntries(uk.data.map(x => [x.symbol, [+x.bid, +x.ask]])), pary = {};
   for (const x of ue.data) if (krokCeny[x.symbol] && +x.bid > 0 && +x.ask > 0) pary[x.symbol] = { bid: +x.bid, ask: +x.ask, obrot: +x.quote_volume_24h, krok: krokCeny[x.symbol], uk: UK[x.symbol] || null };
   silnik.krok({ t, pary, ref, eurusd: B.EURUSDT / usdc }, tr.data.map(x => ({ id: x.tid, t: Date.parse(x.tdt), para: x.aid + '/' + x.pc, cena: +x.p, ile: +x.q })));
+  lowca.krok(pary, t); godzinowe(usdc).catch(e => console.warn('łowca:', e.message));
 }
 
-const wiersze = f => stan.warianty.map(v => `${NAZWY[v.id]}: ${f(v)}`).join('\n');
+const wiersze = f => wszystkie.map(v => `${NAZWY[v.id]}: ${f(v)}`).join('\n');
 const wynikZl = v => podsumuj(v, silnik.wartosc(v)).zysk * stan.kurs[v.waluta];
 async function raporty() {
   const t = Date.now(), d = dzienPL(t), g = +new Date(t).toLocaleString('en-GB', { timeZone: 'Europe/Warsaw', hour: '2-digit', hour12: false });
   for (const v of stan.warianty) if (v.alarm) { v.alarm = null; await wyslij(`🤖 Bot (na niby)\n${NAZWY[v.id]}: strata 5% w jeden dzień. Hamulec zadziałał, dziś już nic nie kupuje.`); }
   if (g < GODZ_RAPORTU || stan.raport === d || !silnik.poprz) return;
   stan.raport = d; const dzien = Math.max(1, Math.round((t - stan.start) / 864e5));
-  await wyslij(`🤖 Bot na niby, dzień ${dzien}\n(każdy zaczął z 500 zł)\n\n${wiersze(v => `${zn(wynikZl(v))} łącznie, dziś ${zn((silnik.wartosc(v) - v.dzien.od) * stan.kurs[v.waluta])}`)}`);
+  await wyslij(`🤖 Boty na niby, dzień ${dzien}\n(każdy zaczął z 500 zł)\n\n${wiersze(v => `${zn(wynikZl(v))} łącznie, dziś ${zn((silnik.wartosc(v) - v.dzien.od) * stan.kurs[v.waluta])}`)}`);
   if (!stan.werdykt && t - stan.start > DNI_PROBY * 864e5 - 6 * 3600e3) {
     stan.werdykt = true;
     const ok = stan.warianty.filter(v => { const p = podsumuj(v, silnik.wartosc(v)); return p.zysk > 0 && p.bezNajlepszej > 0 && v.dni.filter(x => x.r > 0).length >= v.dni.length * 0.6; });
-    await wyslij(ok.length ? `🤖 Koniec tygodnia próby\nWarunki spełnił: ${ok.map(v => `${NAZWY[v.id]} (${zn(wynikZl(v))})`).join(', ')}.\nWarunki: zysk, zysk także bez najlepszej monety i większość dni na plusie. Napisz do Claude, zdecydujecie co dalej.`
-      : '🤖 Koniec tygodnia próby\nŻaden wariant nie spełnił warunków (zysk, zysk także bez najlepszej monety, większość dni na plusie). Nie wkładaj w to prawdziwych pieniędzy.');
+    await wyslij(ok.length ? `🤖 Koniec tygodnia próby pośrednika\nWarunki spełnił: ${ok.map(v => `${NAZWY[v.id]} (${zn(wynikZl(v))})`).join(', ')}.\nWarunki: zysk, zysk także bez najlepszej monety i większość dni na plusie. Napisz do Claude, zdecydujecie co dalej.`
+      : '🤖 Koniec tygodnia próby\nŻaden z 4 wariantów pośrednika nie spełnił warunków (zysk, zysk także bez najlepszej monety, większość dni na plusie). Nie wkładaj w to prawdziwych pieniędzy.');
+  }  if (!stan.werdyktLowcy && t - stan.lowcy[0].start > DNI_LOWCY * 864e5 - 6 * 3600e3) {
+    stan.werdyktLowcy = true;
+    await wyslij(`🤖 Koniec miesiąca próby łowcy\n${stan.lowcy.map(v => { const p = podsumuj(v, silnik.wartosc(v)); return `${NAZWY[v.id]}: ${zn(wynikZl(v))}, bez najlepszej monety ${zn(p.bezNajlepszej * stan.kurs.USD)}, kupna: ${v.kupna}`; }).join('\n')}\nNapisz do Claude, ocenicie to razem.`);
   }
+
 }
 
 if (nowy) await wyslij(`🤖 Bot wystartował na niby\nKażdy z 4 wariantów ma wirtualne 500 zł i handluje po prawdziwych cenach z Revolut X. Twoich pieniędzy nie rusza. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00.`);
@@ -110,7 +131,7 @@ for (;;) {
   try { await migawka(); bledy = 0; ok = ost.czas = Date.now(); ost.blad = null; if (ost.awaria) { ost.awaria = false; await wyslij('🤖 Bot znów ma dane i działa.'); } }
   catch (e) { bledy++; ost.blad = opis(e); if (bledy % 20 === 1) console.warn('migawka:', ost.blad); if (!silnik.poprz) naStart(ost.blad); }
   if (t0 - ok > 3600e3 && !ost.awaria) { ost.awaria = true; await wyslij('🤖 Bot od godziny nie ma danych z giełdy. Czeka i spróbuje sam wrócić.'); }
-  if (silnik.poprz && t0 - punkt >= 10 * 60e3) { punkt = t0; for (const v of stan.warianty) { v.punkty.push([t0, silnik.wartosc(v)]); if (v.punkty.length > 2100) v.punkty.splice(1, v.punkty.length - 2000); } }
+  if (silnik.poprz && t0 - punkt >= 10 * 60e3) { punkt = t0; for (const v of wszystkie) { v.punkty.push([t0, silnik.wartosc(v)]); if (v.punkty.length > 2100) v.punkty.splice(1, v.punkty.length - 2000); } }
   if (silnik.poprz && t0 - zapis > 30e3) { zapis = t0; try { await raporty(); zapisz(); } catch (e) { console.warn('zapis:', e.message); } }
   await spij(Math.max(500, (bledy ? Math.min(60000, CO_MS * 2 ** Math.min(bledy, 5)) : CO_MS) - (Date.now() - t0)));
 }
