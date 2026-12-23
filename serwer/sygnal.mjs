@@ -38,6 +38,18 @@ async function sprawdz(full) {
   } catch (e) { ostatnio.blad = e.message; console.warn('sprawdzanie:', e.message); }
   trwa = false;
 }
+// czy Goniec ma połączenie z WhatsAppem (aplikacja pokazuje pasek, bo sam WhatsApp wtedy o tym nie powie)
+let whatsapp = null; // null = jeszcze nie wiadomo
+async function sprawdzWhatsApp() {
+  if (!GONIEC_URL || !GONIEC_KLUCZ) return;
+  let powod = null;
+  try { const r = await fetch(GONIEC_URL.replace(/\/$/, '') + '/zdrowie', { signal: AbortSignal.timeout(10000) }); if (!r.ok || !(await r.json()).polaczony) powod = 'rozlaczony'; }
+  catch { powod = 'goniec'; }
+  const od = powod ? stan.waOd || Date.now() : null;
+  if ((stan.waOd || null) !== od) { stan.waOd = od; zapisz('stan.json', stan); }
+  whatsapp = { ok: !powod, powod, od };
+}
+setInterval(sprawdzWhatsApp, 60e3); sprawdzWhatsApp();
 // co minutę pozycje, co 5 minut cały rynek
 setInterval(() => sprawdz(++licznik % 5 === 0), 60e3);
 setTimeout(() => sprawdz(true), 3000);
@@ -59,7 +71,7 @@ http.createServer((req, res) => {
   const odp = (k, v) => { res.writeHead(k, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)); };
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const p = new URL(req.url, 'http://x').pathname;
-  if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), ostatnio });
+  if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), whatsapp, ostatnio });
   if (req.method === 'GET' && p === '/pozycje') return odp(200, pozycje);
   if (req.method === 'GET' && p === '/bot') return odp(200, czytaj('bot-widok.json', { brak: true }));
   if (req.method === 'PUT' && p === '/pozycje') {

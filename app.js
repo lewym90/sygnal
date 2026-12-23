@@ -111,6 +111,28 @@ async function serverHello() {
   } catch { st.srv = false; }
 }
 
+// ---------- pasek „WhatsApp nie działa” ----------
+// krótkie zerwania Goniec naprawia sam, dlatego pasek dopiero po 3 minutach
+const waZle = () => !!st.wa && !st.wa.ok && Date.now() - st.wa.od > 3 * 60e3;
+async function waCheck() {
+  if (document.visibilityState !== 'visible') return;
+  const bylo = waZle();
+  try { const r = await fetch(SERWER + '/zdrowie', { signal: AbortSignal.timeout(15000) }); if (!r.ok) return; st.wa = (await r.json()).whatsapp || null; } catch { return; }
+  const el = $('#waBar'), zle = waZle(), klucz = zle ? st.wa.powod + st.wa.od : '';
+  if (el.dataset.k !== klucz) {
+    el.dataset.k = klucz; el.hidden = !zle;
+    if (zle) {
+      const d = new Date(st.wa.od), dzis = d.toDateString() === new Date().toDateString();
+      const kiedy = (dzis ? '' : d.toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' }) + ', ') + d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+      const gon = st.wa.powod === 'goniec';
+      el.innerHTML = `<div class="waTop"><span class="si">${ic('alert')}</span><div><b>WhatsApp nie działa (od: ${kiedy})</b><div>Nie dostaniesz KUP ani SPRZEDAJ. Zaglądaj do aplikacji, dopóki tego nie naprawisz.</div></div></div>
+        <details><summary>Jak naprawić</summary>${gon ? '<p>Goniec nie odpowiada. Uruchom go ponownie na serwerze:</p><div class="cmd">sudo systemctl restart goniec</div>' : '<p>1. Sprawdź, czy WhatsApp na telefonie bota działa.</p><p>2. Na serwerze wpisz, podając numer bota:</p><div class="cmd">sudo goniec paruj 48NUMER_BOTA</div><p>3. Na telefonie bota: Ustawienia → Połączone urządzenia → Połącz urządzenie → „Połącz przy użyciu numeru telefonu” i wpisz kod w ciągu 2 minut.</p>'}<p>Pasek zniknie sam do 2 minut po naprawie.</p></details>`;
+    }
+  }
+  if (bylo !== zle && location.hash === '#wallet') renderWallet();
+}
+setInterval(waCheck, 60e3); addEventListener('visibilitychange', waCheck); waCheck();
+
 // ---------- ceny na żywo co 30 s ----------
 async function liveTick() {
   if (document.visibilityState !== 'visible' || !st.loadedAt || document.querySelector('dialog[open]')) return;
@@ -405,7 +427,7 @@ function renderBtc() {
 // ---------- Portfel ----------
 function renderWallet() {
   const sells = [];
-  const srv = !st.pos.length ? '' : st.srv === true
+  const srv = !st.pos.length || st.srv === true && waZle() ? '' : st.srv === true
     ? `<div class="srv ok"><span class="si">${ic('check')}</span><div><b>Pilnowanie włączone</b><div class="sub">Sprawdzam pozycje co minutę i piszę na WhatsAppie, także gdy aplikacja jest zamknięta.</div></div></div>`
     : st.srv === false ? `<div class="srv bad"><b>Serwer Sygnału nie odpowiada</b><div class="sub">Pozycje są pilnowane tylko przy otwartej aplikacji. Jeśli serwera jeszcze nie ma, wpisz na VPS:</div><div class="cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</div><div class="btnrow"><button class="btn ghost" id="copyCmd">Kopiuj komendę</button><button class="btn ghost" id="resync">Sprawdź ponownie</button></div></div>` : '';
   const cards = st.pos.map(p => {
@@ -503,7 +525,7 @@ function renderInfo() {
       <div class="two" style="align-items:end"><label>Dodaj monetę (symbol z Binance, np. TAO)<input id="addSym" autocapitalize="characters"></label><button class="btn ghost" id="addBtn">Dodaj</button></div>
       ${st.extra.length ? `<div class="chips">${st.extra.map(x => `<button class="chip" data-del="${esc(x)}">${esc(x)} ✕</button>`).join('')}</div>` : ''}
     </div></div>
-    <div class="card" id="bg"><h3>Pilnowanie w tle (WhatsApp)</h3><p class="sub" style="margin:-4px 0 0">Serwer na Twoim VPS sprawdza pozycje co minutę, rynek co 5 minut i pisze do grupy „Sygnał”. Stan: <b class="${st.srv ? 'up' : ''}">${st.srv === true ? 'działa' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</b></p>
+    <div class="card" id="bg"><h3>Pilnowanie w tle (WhatsApp)</h3><p class="sub" style="margin:-4px 0 0">Serwer na Twoim VPS sprawdza pozycje co minutę, rynek co 5 minut i pisze do grupy „Sygnał”. Stan: <b class="${waZle() ? 'dn' : st.srv ? 'up' : ''}">${waZle() ? 'WhatsApp rozłączony' : st.srv === true ? 'działa' : st.srv === false ? 'nie odpowiada' : 'sprawdzam…'}</b></p>
       <div class="cmd">curl -fsSL https://raw.githubusercontent.com/lewym90/sygnal/main/serwer/install.sh | sudo bash</div>
       <div class="btnrow"><button class="btn ghost" id="copyCmd">Kopiuj komendę instalacji</button><button class="btn ghost" id="notifBtn">${'Notification' in window && Notification.permission === 'granted' ? 'Powiadomienia w aplikacji ✓' : 'Powiadomienia w aplikacji'}</button></div>
       <p class="sub" style="margin:10px 0 0">Aktualizacja serwera: <span class="num">sudo sygnal-aktualizuj</span></p></div>
