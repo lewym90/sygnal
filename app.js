@@ -471,13 +471,46 @@ function botLine(p, base) {
   const y = v => 86 - (v - lo) / r * 80, pts = p.map(([t, v]) => `${((t - t0) / T * 300).toFixed(1)},${y(v).toFixed(1)}`).join(' '), c = ys.at(-1) >= base ? 'var(--buy)' : 'var(--sell)';
   return `<svg class="botline" viewBox="0 0 300 92" preserveAspectRatio="none" role="img" aria-label="Wartość w czasie"><line x1="0" x2="300" y1="${y(base)}" y2="${y(base)}" stroke="rgba(255,255,255,.28)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
+// ---------- czas pracy i średnie ----------
+const odm = (n, a, b, c) => `${n.toLocaleString('pl-PL')} ${n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c}`;
+const GODZ = 3600e3, DOBA = 24 * GODZ;
+// 3 godziny i 35 minut · 2 dni i 4 godziny (łącznie 52 godziny)
+function czasPracy(ms) {
+  const m = Math.floor(ms / 60e3), g = Math.floor(m / 60), d = Math.floor(g / 24), go = x => odm(x, 'godzina', 'godziny', 'godzin'), mi = odm(m % 60, 'minuta', 'minuty', 'minut');
+  if (!g) return { duzo: mi, razem: '' };
+  if (!d) return { duzo: go(g) + (m % 60 ? ' i ' + mi : ''), razem: '' };
+  return { duzo: odm(d, 'dzień', 'dni', 'dni') + (g % 24 ? ' i ' + go(g % 24) : ''), razem: `łącznie ${go(g)}` };
+}
+const kiedyPL = t => new Date(t).toLocaleString('pl-PL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+// wynik w kolejnych godzinach (pierwsze 2 doby) albo dniach, z punktów wykresu
+function slupki(v, od, teraz) {
+  const p = [[od, v.kapital], ...v.punkty.filter(x => x[0] > od), [teraz, v.wartosc]], dni = teraz - od >= 2 * DOBA;
+  const w = t => { const i = p.findIndex(x => x[0] >= t); if (i < 1) return p[i < 0 ? p.length - 1 : 0][1]; const [a, x] = p[i - 1], [b, y] = p[i]; return b === a ? y : x + (y - x) * (t - a) / (b - a); };
+  const pocz = t => { const d = new Date(t); d.setMinutes(0, 0, 0); if (dni) d.setHours(0); return d; }, out = [];
+  // po dłuższym czasie serwer trzyma tylko ostatnie dni: zaczynamy tam, gdzie dane są ciągłe
+  const skok = v.punkty.length && v.punkty[0][0] - od > DOBA ? v.punkty[0][0] + DOBA : od;
+  for (let d = pocz(skok); +d < teraz;) { const n = new Date(d); dni ? n.setDate(n.getDate() + 1) : n.setTime(+n + GODZ);
+    out.push({ t: +d, r: w(Math.min(+n, teraz)) - w(Math.max(+d, od)), trwa: +n > teraz }); d = n; }
+  return { dni, lista: out };
+}
+function srednieCard(v, od, teraz) {
+  const h = (teraz - od) / GODZ, na = x => v.zysk / h * x;
+  const wiersz = (x, nazwa, odH, pelnyH) => `<tr><td>${nazwa}${h >= odH && h < pelnyH ? '<small>szacunek</small>' : ''}</td>${h < odH ? `<td colspan="2" class="mute">zobaczysz ${new Date(od + odH * GODZ).toLocaleString('pl-PL', { ...(odH >= 24 ? { day: 'numeric', month: 'long' } : {}), hour: '2-digit', minute: '2-digit' })}</td>`
+    : `<td class="num ${cls(Math.round(na(x) * 100))}"><b>${zl2(na(x))}</b></td><td class="num">${pct2(na(x) / v.kapital)}</td>`}</tr>`;
+  const { dni, lista } = slupki(v, od, teraz), wid = lista.slice(dni ? -10 : -12), pelne = wid.filter(x => !x.trwa), plus = pelne.filter(x => x.r > 0.004).length, mx = Math.max(...wid.map(x => Math.abs(x.r)), 0.01);
+  const kr = x0 => { const x = Math.abs(x0) < 0.05 ? 0 : x0; return (x > 0 ? '+' : '') + x.toLocaleString('pl-PL', { maximumFractionDigits: Math.abs(x) >= 10 ? 0 : 1 }); }, ruch = lista.some(x => Math.abs(x.r) > 0.004);
+  const uwaga = h < 24 ? 'Bot działa krócej niż dobę, więc wynik na dobę to tylko przeliczenie obecnego tempa. Jedna transakcja może go mocno zmienić.' : h < 168 ? 'Wynik na tydzień to przeliczenie obecnego tempa, dopóki nie minie pełny tydzień.' : '';
+  return `<div class="card"><h3>${esc(v.nazwa)}: średni wynik</h3><table class="trades srednie"><tbody>${wiersz(1, 'Na godzinę', 1, 1)}${wiersz(24, 'Na dobę', 3, 24)}${wiersz(168, 'Na tydzień', 24, 168)}</tbody></table>
+    ${uwaga ? `<p class="sub" style="margin:10px 0 0">${uwaga}</p>` : ''}
+    ${ruch ? `<div class="mlabel" style="margin-top:16px"><span>${lista.length > wid.length ? (dni ? 'Ostatnie 10 dni' : 'Ostatnie 12 godzin') : dni ? 'Dzień po dniu' : 'Godzina po godzinie'} (zł)</span>${pelne.length ? `<span class="mute">na plusie ${plus} z ${pelne.length} pełnych</span>` : ''}</div>
+    <div class="yrbars godz">${wid.map(x => { const w = Math.abs(x.r) / mx * 40, g = x.r >= 0; return `<div class="yb${x.trwa ? ' trwa' : ''}"><div class="col" style="height:${w}%;${g ? 'bottom:50%' : 'top:50%'};background:${Math.abs(x.r) < 0.05 ? 'var(--mute)' : g ? 'var(--buy)' : 'var(--sell)'}"></div><span class="val num ${cls(Math.round(x.r * 10))}" style="${g ? `bottom:calc(50% + ${w}% + 2px)` : `top:calc(50% + ${w}% + 2px)`}">${kr(x.r)}</span><span class="lbl">${x.trwa ? (dni ? 'dziś' : 'teraz') : dni ? new Date(x.t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'numeric' }) : new Date(x.t).getHours()}</span></div>`; }).join('')}</div>` : '<p class="sub" style="margin:12px 0 0">Bot jeszcze nic nie zarobił ani nie stracił.</p>'}</div>`;
+}
 // ten sam bot na różnych kwotach, liczony od tej samej chwili
 function kwotyCard(b, wez, kwoty, dl) {
   const pos = wez(st.botV, b.kapital).rodzaj === 'posrednik', wsp = pos && wez(st.botV, kwoty[1]).wsp, od = wsp ? wsp.od : wez(st.botV, b.kapital).start;
   const w = kwoty.map(q => { const p = wsp && q === b.kapital ? wsp.pct500 : wez(st.botV, q).pct; return `<tr><td>${dl(q)}</td><td class="num ${cls(Math.round(p * q * 100))}">${zl2(p * q)}</td><td class="num">${pct2(p)}</td></tr>`; }).join('');
-  const kiedy = od ? new Date(od).toLocaleString('pl-PL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
   return `<div class="card"><h3>Ten sam bot na różnych kwotach</h3><table class="trades"><thead><tr><th>Kwota</th><th>Wynik</th><th>Procent</th></tr></thead><tbody>${w}</tbody></table>
-    <p class="sub" style="margin:10px 0 0">Liczone od tej samej chwili: ${kiedy}${wsp ? ', dlatego 500 zł ma tu inny wynik niż na kafelku' : ''}. ${pos ? 'Każda kwota handluje osobno. Jeśli procent wyraźnie spada przy większej kwocie, giełda nie przyjmuje tak dużych zleceń.' : 'Tu wynik jest przeliczony z 500 zł. Zakłada, że giełda przyjmie całe zlecenie, a przy dużych kwotach może nie przyjąć.'} Zysk pracuje dalej: kolejne zlecenia liczą się od aktualnej wartości, nie od kwoty startowej. Strata działa tak samo.</p></div>`;
+    <p class="sub" style="margin:10px 0 0">${wsp ? `Liczone od ${kiedyPL(od)}, dlatego 500 zł ma tu inny wynik niż na kafelku. ` : ''}${pos ? 'Każda kwota handluje osobno. Jeśli procent wyraźnie spada przy większej kwocie, giełda nie przyjmuje tak dużych zleceń.' : 'Tu wynik jest przeliczony z 500 zł. Zakłada, że giełda przyjmie całe zlecenie, a przy dużych kwotach może nie przyjąć.'} Zysk pracuje dalej: kolejne zlecenia liczą się od aktualnej wartości, nie od kwoty startowej. Strata działa tak samo.</p></div>`;
 }
 function renderBot() {
   const el = $('#v-bot'), b = st.bot;
@@ -494,11 +527,15 @@ function renderBot() {
   const bazy = b.warianty.filter(x => !x.id.includes('@')), lista = bazy.map(x => wez(x.id, st.botK));
   st.botV = bazy.some(x => x.id === st.botV) ? st.botV : bazy[0].id;
   const v = wez(st.botV, st.botK), dlugo = v.lowca || ['szybki', 'trend'].includes(v.rodzaj), ile = dlugo ? b.dniLowcy : b.dniProby, odT = Date.now() - (v.start || b.start), dz = Math.floor(odT / 864e5) + 1, po = odT > ile * 864e5, godz = t => new Date(t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }), kto = m => esc(m[0]) + ' ' + zl2(m[1]);
-  el.innerHTML = `<div class="srv ${stare ? 'bad' : 'ok'}"><span class="si">${ic(stare ? 'alert' : 'check')}</span><div><b>${stare ? 'Bot nie ma świeżych danych' : (v.lowca || v.rodzaj === 'szybki' ? 'Łowca działa na niby' : 'Bot działa na niby')}${po ? '' : ` · dzień ${dz} z ${ile}`}</b><div class="sub">Prawdziwe ceny z Revolut X, wirtualne ${(v.kapital || b.kapital).toLocaleString('pl-PL')} zł. Twoich pieniędzy nie rusza.</div></div></div>
+  const od = v.start || b.start, teraz = b.czas || Date.now(), cz = czasPracy(Date.now() - od), zost = ile * DOBA - odT;
+  el.innerHTML = `<div class="srv zegar ${stare ? 'bad' : 'ok'}"><span class="si">${ic(stare ? 'alert' : 'clock')}</span><div><div class="sub">${stare ? `Brak świeżych danych od ${kiedyPL(teraz)}. Boty wystartowały` : 'Boty działają'}</div>
+      <b class="czas num">${cz.duzo}${stare ? ' temu' : ''}</b>${cz.razem ? `<div class="razem num">${cz.razem}</div>` : ''}
+      <div class="sub">Start od zera: ${kiedyPL(od)}. Prawdziwe ceny, wirtualne pieniądze.</div></div>
+      <div class="proba"><div class="mlabel"><span>Próba: ${esc(v.nazwa)}</span><span class="num">${po ? 'zakończona' : `dzień ${dz} z ${ile}`}</span></div><div class="meter ok"><i style="width:${Math.min(100, odT / (ile * DOBA) * 100).toFixed(1)}%"></i></div><div class="sub">${po ? `Koniec: ${kiedyPL(od + ile * DOBA)}` : `Zostało ${czasPracy(zost).duzo}`}</div></div></div>
     ${kwoty.length > 1 ? `<h2 class="sec">Kwota startowa</h2><div class="chips kwoty">${kwoty.map(q => `<button class="chip ${q === st.botK ? 'on' : ''}" data-kwota="${q}" aria-pressed="${q === st.botK}">${dl(q)}</button>`).join('')}</div>` : ''}
     ${[['Pośrednik', x => !x.rodzaj ? !x.lowca : x.rodzaj === 'posrednik'], ['Łowca zrzutów', x => x.lowca], ['Szybki łowca (duże monety)', x => x.rodzaj === 'szybki'], ['Granie z trendem', x => x.rodzaj === 'trend']].map(([tyt, f]) => [tyt, lista.filter(f)]).filter(g => g[1].length).map(([tyt, g]) => `<h2 class="sec">${tyt}</h2>
     <div class="botgrid">${g.map(x => { const id = x.id.split('@')[0]; return `<button class="botv ${id === st.botV ? 'on' : ''}" data-bot="${esc(id)}" aria-pressed="${id === st.botV}"><span>${esc(x.nazwa)}</span><b class="num ${cls(Math.round(x.zysk * 100))}">${zl2(x.zysk)}</b><small class="num">${pct2(x.pct)}</small></button>`; }).join('')}</div>`).join('')}
-    <div class="grid-c" style="margin-top:14px"><div class="col"><div class="card"><h3>${esc(v.nazwa)}: wartość ${zl2(v.wartosc).replace('+', '')}</h3>${botLine(v.punkty.concat([[b.czas || b.start, v.wartosc]]), v.kapital || b.kapital)}
+    <div class="grid-c" style="margin-top:14px"><div class="col">${srednieCard(v, od, teraz)}<div class="card"><h3>${esc(v.nazwa)}: wartość ${zl2(v.wartosc).replace('+', '')}</h3>${botLine(v.punkty.concat([[b.czas || b.start, v.wartosc]]), v.kapital || b.kapital)}
       <div class="tiles"><div><b class="num ${cls(Math.round(v.dzis * 1e4))}">${pct2(v.dzis)}</b><span>dzisiaj${v.pauza ? ' (hamulec: nie kupuje)' : ''}</span></div><div><b class="num">${v.kupna + v.sprzedaze + v.awaryjne}</b><span>transakcji, w tym ${v.awaryjne} ${dlugo ? 'po czasie' : 'awaryjnych'}</span></div><div><b class="num">${pct2(v.dolek)}</b><span>najgłębszy spadek</span></div><div><b class="num">${Math.round(v.wMonetach * 100)}%</b><span>teraz w monetach</span></div>
       <div class="wide"><b class="num ${cls(Math.round(v.bezNajlepszej * 100))}">${zl2(v.bezNajlepszej)}</b><span>wynik bez najlepszej monety: jeśli jest na minusie, zysk to przypadek jednej monety</span></div></div>
       ${v.najlepsza ? `<p class="sub" style="margin:12px 0 0">Najlepsza: ${kto(v.najlepsza)} · najgorsza: ${kto(v.najgorsza)}</p>` : ''}</div></div>

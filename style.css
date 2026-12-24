@@ -315,3 +315,14 @@ dialog label{margin-bottom:12px}
 
 .t-OBSERWUJ{color:var(--blue);background:rgba(90,162,255,.12);border-color:rgba(90,162,255,.4)}
 .v-OBSERWUJ{border-color:rgba(90,162,255,.4)}.v-OBSERWUJ .big,.v-OBSERWUJ .vi{color:var(--blue)}
+
+.srv.zegar{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:12px}
+.zegar .czas{display:block;font-size:22px;font-weight:800;letter-spacing:-.01em;line-height:1.2;margin:2px 0}
+.zegar .razem{font-weight:700;color:var(--gold);margin:0 0 3px}
+.zegar .proba{grid-column:1/-1;border-top:1px solid var(--line2);padding-top:12px}.zegar .proba .meter{height:8px;margin:7px 0 6px}
+@media (min-width:768px){.srv.zegar{grid-template-columns:auto minmax(0,1fr) minmax(260px,.8fr);align-items:center}.zegar .proba{grid-column:auto;border-top:0;border-left:1px solid var(--line2);padding:4px 0 4px 20px}}
+.yrbars.godz{padding-top:0;height:140px;margin-bottom:24px;gap:3px}
+.godz .yb{max-width:64px}.godz .yb .val{white-space:nowrap;font-size:10.5px}.godz .yb .lbl{white-space:nowrap;font-size:10.5px}
+.godz .trwa .col{opacity:.5}
+.srednie td{padding-top:11px;padding-bottom:11px}.srednie b{font-size:18px;font-weight:800;white-space:nowrap}
+.srednie small{display:block;color:var(--mute);font-size:11.5px;font-weight:500}.srednie tr:last-child td{border-bottom:0}
