@@ -2,6 +2,7 @@
 // Zwraca listę wiadomości; stan (co już wysłano) trzyma obiekt `state`.
 import * as E from '../engine.js';
 import { COINS as COINS0 } from '../coins.js';
+import { doplyw } from './doplyw.mjs';
 // lista monet odświeżana co tydzień na GitHubie; serwer pobiera ją raz na dobę
 let COINS = COINS0, coinsAt = 0;
 async function refreshCoins() {
@@ -60,7 +61,7 @@ export async function check(positions, state, { full = true } = {}) {
   const send = (key, val, ik, title, body) => { seen.add(key); if (state[key] === val) return; state[key] = val; out(ik, title, body); };
 
   const btc = await klines('BTC');
-  const reg = E.btcRegime(closed(btc));
+  const reg = E.zDoplywem(E.btcRegime(closed(btc)), await doplyw());
   const syms = [...new Set([...(full ? COINS.map(c => c[0]) : []), ...positions.map(p => p.sym), 'BTC'])];
   for (const s of syms) { try { await klines(s); } catch (e) { console.warn(e.message); } }
   await livePrices(syms.filter(s => cache[s]));
@@ -108,8 +109,9 @@ export async function check(positions, state, { full = true } = {}) {
   // 2. rynek: KUP od razu, gdy cena przebije poziom wybicia
   if (full) {
     // test portfela zakładał najwyżej 6 pozycji naraz: przy 6 otwartych nowe KUP nie przychodzą
-    if (reg.now && positions.length < 6) for (const [s, name] of COINS) {
+    if (reg.now && positions.length < 6) for (const [s, name, ranga] of COINS) {
       try {
+        if (ranga === null || ranga > E.NAJWIEKSZE) continue; // poza 20 największymi: tylko OBSERWUJ w aplikacji
         if (positions.some(p => p.sym === s)) continue;
         const d = cache[s]?.d; if (!d || d.length < 250) continue;
         const r = E.analyze(d, reg, null), live = d[d.length - 1][4];
@@ -120,7 +122,7 @@ export async function check(positions, state, { full = true } = {}) {
     }
     for (const k of Object.keys(state)) if (/^(kup|pre):/.test(k)) seen.add(k);
     // zbliżanie się do odwrócenia: wiadomość, gdy BTC dojdzie na 20%, 10% i 5% od średniej 200-dniowej
-    if (!reg.now) {
+    if (!(reg.trend ?? reg.now)) {
       const liveBtc = cache.BTC.d[cache.BTC.d.length - 1][4], gap = reg.e200 / liveBtc - 1;
       const lvl = [0.2, 0.1, 0.05].filter(x => gap <= x).pop();
       if (lvl && (state.gap ?? 1) > lvl) { state.gap = lvl; out('market', `BTC coraz bliżej odwrócenia`, gap > 0
@@ -130,8 +132,8 @@ export async function check(positions, state, { full = true } = {}) {
       seen.add('gap');
     }
     const first = !('regime' in state);
-    send('regime', String(reg.now), 'market', reg.now ? 'Rynek odwrócił się w górę' : 'Rynek w trendzie spadkowym',
-      reg.now ? 'Bitcoin wrócił nad rosnącą średnią 200-dniową. Sygnały KUP znowu aktywne.' : 'Bitcoin jest pod średnią 200-dniową. Nie otwieraj nowych pozycji, czekam na odwrócenie.');
+    send('regime', String(reg.now), 'market', reg.now ? 'Rynek odwrócił się w górę' : reg.trend ? 'Wstrzymuję sygnały KUP' : 'Rynek w trendzie spadkowym',
+      reg.now ? 'Bitcoin jest nad rosnącą średnią 200-dniową, a na rynek dopływają dolary. Sygnały KUP są aktywne.' : reg.trend ? 'Trend Bitcoina jest wzrostowy, ale z rynku krypto odpływają dolary (stablecoiny z 30 dni na minusie). Nie otwieraj nowych pozycji, dam znać, gdy się odwróci.' : 'Bitcoin jest pod średnią 200-dniową albo ta średnia spada. Nie otwieraj nowych pozycji, czekam na odwrócenie.');
     if (first) msgs.pop(); // przy pierwszym uruchomieniu bez komunikatu o rynku
   } else for (const k of Object.keys(state)) if (!/^(pos|ms|upd|near):/.test(k)) seen.add(k);
   for (const k of Object.keys(state)) if (!seen.has(k)) delete state[k]; // sprzedane pozycje, stare dni

@@ -31,5 +31,7 @@ all.filter(t => !t.open).forEach(t => { const y = new Date(t.in).getUTCFullYear(
 const out = { generated: Date.now(), settings: { ...E.DEFAULTS, feePct: FEE }, pool: E.poolStats(all),
   oos: E.poolStats(all.filter(t => t.in >= Date.UTC(2023, 0, 1))),
   years: Object.fromEntries(Object.entries(byYear).map(([y, a]) => [y, E.poolStats(a)])), coins };
+// wyniki ogólne z uczciwego testu (z monetami, które upadły; ranking na dzień zakupu); z samej dzisiejszej listy byłyby zawyżone
+try { const h = JSON.parse(fs.readFileSync(new URL('./test-historyczny.json', import.meta.url)))[String(FEE)]; if (h) Object.assign(out, h); } catch {}
 fs.writeFileSync(new URL('../' + OUT, import.meta.url), JSON.stringify(out));
 console.log(OUT, Object.keys(coins).length, 'monet,', all.length, 'transakcji');

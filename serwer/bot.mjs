@@ -46,32 +46,32 @@ async function kursy() {
 const naStart = blad => { try { const W = path.join(DANE, 'bot-widok.json'); fs.writeFileSync(W + '.tmp', JSON.stringify({ brak: true, startuje: true, czas: Date.now(), blad })); fs.renameSync(W + '.tmp', W); } catch (e) { console.warn('widok:', e.message); } };
 const opis = e => e.message + (e.cause?.code ? ' (' + e.cause.code + ')' : '');
 let stan = null; try { stan = JSON.parse(fs.readFileSync(PLIK, 'utf8')); } catch {}
+// nowa seria: wszystkie boty i kwoty startują od zera w tej samej chwili (stary wynik zostaje w pliku)
+const SERIA = 2;
+if (stan && stan.seria !== SERIA) { try { fs.writeFileSync(path.join(DANE, `bot-seria${stan.seria || 1}.json`), JSON.stringify(stan)); } catch (e) { console.warn('archiwum:', e.message); } stan = null; }
 const nowy = !stan;
 if (nowy) naStart(null);
 while (!stan) {
   try {
     const k = await kursy(), t = Date.now();
-    stan = { start: t, kurs: k, warianty: [['e10', 'EUR', 10], ['e20', 'EUR', 20], ['u10', 'USD', 10], ['u20', 'USD', 20]].map(([id, w, p]) => nowyWariant(id, w, p, KAPITAL_PLN / k[w], t)), raport: null, werdykt: false };
+    stan = { seria: SERIA, start: t, kurs: k, warianty: [['e10', 'EUR', 10], ['e20', 'EUR', 20], ['u10', 'USD', 10], ['u20', 'USD', 20]].map(([id, w, p]) => nowyWariant(id, w, p, KAPITAL_PLN / k[w], t)), raport: null, werdykt: false };
   } catch (e) { console.warn('start:', opis(e)); naStart(opis(e)); await spij(15000); }
 }
 // pośrednik na większych kwotach: osobne symulacje, bo giełda może nie przyjąć tak dużych zleceń.
 // (łowcy i trend mają wynik proporcjonalny do kwoty, więc aplikacja tylko go przelicza)
 const KWOTY = [1000, 2000, 5000, 20000];
-delete stan.duze; stan.wieksze ??= [];
+stan.wieksze ??= [];
 const silnik = new Silnik([...stan.warianty]);
-for (const v of stan.warianty) for (const z of [KAPITAL_PLN, ...KWOTY]) { // świeże 500 zł tylko do porównania: start w tej samej chwili co większe kwoty
-  const id = v.id + '@' + z; if (!stan.wieksze.some(x => x.id === id)) stan.wieksze.push(nowyWariant(id, v.waluta, v.prog, z / stan.kurs[v.waluta], Date.now())); }
+for (const v of stan.warianty) for (const z of KWOTY) { const id = v.id + '@' + z; if (!stan.wieksze.some(x => x.id === id)) stan.wieksze.push(nowyWariant(id, v.waluta, v.prog, z / stan.kurs[v.waluta], stan.start)); }
 silnik.w.push(...stan.wieksze);
-const wzor = v => stan.wieksze.find(x => x.id === v.id.split('@')[0] + '@' + KAPITAL_PLN);
 const rzadko = p => { const n = Math.ceil(p.length / 300); return n < 2 ? p : p.filter((_, i) => i % n === 0 || i === p.length - 1); };
-stan.lowcy ??= [['l5', 5, 20e6], ['l4', 4, 5e6]].map(([id, K, o]) => nowyLowca(id, K, o, KAPITAL_PLN / stan.kurs.USD, Date.now()));
-const lowca = new Lowca(silnik, stan.lowcy), szybcy = stan.szybcy ??= [['s2', 2], ['s1', 1]].map(([id, m]) => nowySzybki(id, m, KAPITAL_PLN / stan.kurs.USD, Date.now())),
-  trend = stan.trend ??= nowyTrend('tr', KAPITAL_PLN / stan.kurs.USD, Date.now()), szybki = new Szybki(silnik, szybcy), wszystkie = [...stan.warianty, ...stan.lowcy, ...szybcy, trend], widoczne = [...wszystkie, ...stan.wieksze.filter(v => v !== wzor(v))];
+stan.lowcy ??= [['l5', 5, 20e6], ['l4', 4, 5e6]].map(([id, K, o]) => nowyLowca(id, K, o, KAPITAL_PLN / stan.kurs.USD, stan.start));
+const lowca = new Lowca(silnik, stan.lowcy), szybcy = stan.szybcy ??= [['s2', 2], ['s1', 1]].map(([id, m]) => nowySzybki(id, m, KAPITAL_PLN / stan.kurs.USD, stan.start)),
+  trend = stan.trend ??= nowyTrend('tr', KAPITAL_PLN / stan.kurs.USD, stan.start), szybki = new Szybki(silnik, szybcy), wszystkie = [...stan.warianty, ...stan.lowcy, ...szybcy, trend], widoczne = [...wszystkie, ...stan.wieksze];
 const zapisz = () => {
   const widok = { start: stan.start, kapital: KAPITAL_PLN, dniProby: DNI_PROBY, czas: ost.czas, blad: ost.blad, dniLowcy: DNI_LOWCY, kwoty: [KAPITAL_PLN, ...KWOTY], warianty: widoczne.map(v => {
     const k = stan.kurs[v.waluta], w = silnik.wartosc(v), p = podsumuj(v, w);
-    const w0 = v.id.includes('@') && wzor(v), wsp = w0 ? { od: v.start, pct500: silnik.wartosc(w0) / w0.kapital - 1 } : undefined;
-    return { id: v.id, baza: v.id.split('@')[0], wsp, nazwa: NAZWY[v.id.split('@')[0]], kapital: Math.round(v.kapital * k), lowca: !!v.K, rodzaj: v.fut ? 'trend' : v.miejsca ? 'szybki' : v.K ? 'lowca' : 'posrednik', kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, czeka: v.K ? lowca.czeka(v) : v.miejsca ? Object.keys(szybki.poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
+    return { id: v.id, baza: v.id.split('@')[0], nazwa: NAZWY[v.id.split('@')[0]], kapital: Math.round(v.kapital * k), lowca: !!v.K, rodzaj: v.fut ? 'trend' : v.miejsca ? 'szybki' : v.K ? 'lowca' : 'posrednik', kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, czeka: v.K ? lowca.czeka(v) : v.miejsca ? Object.keys(szybki.poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
       najlepsza: p.najlepsza && [p.najlepsza[0], p.najlepsza[1] * k], najgorsza: p.najgorsza && [p.najgorsza[0], p.najgorsza[1] * k], kupna: v.kupna, sprzedaze: v.sprzedaze, awaryjne: v.awaryjne, obrot: v.obrot * k,
       dolek: v.dolek, wMonetach: p.wMonetach, pauza: !!v.stopDnia, dni: v.dni.slice(-30), punkty: rzadko(v.punkty).map(([t, x]) => [t, +(x * k).toFixed(2)]), ostatnie: v.ostatnie.slice(-12).reverse().map(([t, m, r, c, kw, z]) => [t, m, r, c, kw * k, z * k]) };
   }) };
@@ -141,7 +141,7 @@ async function raporty() {
   for (const v of stan.warianty) if (v.alarm) { v.alarm = null; await wyslij(`🤖 Bot (na niby)\n${NAZWY[v.id]}: strata 5% w jeden dzień. Hamulec zadziałał, dziś już nic nie kupuje.`); }
   if (g < GODZ_RAPORTU || stan.raport === d || !silnik.poprz) return;
   stan.raport = d; const dzien = Math.max(1, Math.round((t - stan.start) / 864e5));
-  await wyslij(`🤖 Boty na niby, dzień ${dzien}\n(każdy zaczął z 500 zł)\n\n${wiersze(v => `${zn(wynikZl(v))} (${(podsumuj(v, silnik.wartosc(v)).pct * 100).toFixed(1).replace('.', ',')}%) łącznie, dziś ${zn((silnik.wartosc(v) - v.dzien.od) * stan.kurs[v.waluta])}`)}\n\nPośrednik na większych kwotach:\n${stan.warianty.map(v => `${NAZWY[v.id]}: ` + stan.wieksze.filter(x => x.id.startsWith(v.id + '@') && x !== wzor(x)).map(x => `${+x.id.split('@')[1] / 1000} tys. ${zn(wynikZl(x))}`).join(', ')).join('\n')}`);
+  await wyslij(`🤖 Boty na niby, dzień ${dzien}\n(każdy zaczął z 500 zł)\n\n${wiersze(v => `${zn(wynikZl(v))} (${(podsumuj(v, silnik.wartosc(v)).pct * 100).toFixed(1).replace('.', ',')}%) łącznie, dziś ${zn((silnik.wartosc(v) - v.dzien.od) * stan.kurs[v.waluta])}`)}\n\nPośrednik na większych kwotach:\n${stan.warianty.map(v => `${NAZWY[v.id]}: ` + stan.wieksze.filter(x => x.id.startsWith(v.id + '@')).map(x => `${+x.id.split('@')[1] / 1000} tys. ${zn(wynikZl(x))}`).join(', ')).join('\n')}`);
   if (!stan.werdykt && t - stan.start > DNI_PROBY * 864e5 - 6 * 3600e3) {
     stan.werdykt = true;
     const ok = stan.warianty.filter(v => { const p = podsumuj(v, silnik.wartosc(v)); return p.zysk > 0 && p.bezNajlepszej > 0 && v.dni.filter(x => x.r > 0).length >= v.dni.length * 0.6; });
@@ -154,7 +154,7 @@ async function raporty() {
 
 }
 
-if (nowy) await wyslij(`🤖 Bot wystartował na niby\nKażdy z 4 wariantów ma wirtualne 500 zł i handluje po prawdziwych cenach z Revolut X. Twoich pieniędzy nie rusza. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00.`);
+if (nowy) await wyslij(`🤖 Boty wystartowały od zera\nWszystkie i na wszystkich kwotach (500 zł, 1, 2, 5 i 20 tys.) ruszyły w tej samej chwili, na wirtualnych pieniądzach i prawdziwych cenach. Zysk pracuje dalej. Twoich pieniędzy nie ruszają. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00.`);
 let bledy = 0, zapis = 0, punkt = stan.warianty[0].punkty.at(-1)[0], ok = Date.now();
 for (;;) {
   const t0 = Date.now();

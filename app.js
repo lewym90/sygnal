@@ -56,7 +56,8 @@ async function load() {
   try {
     const [rate, stats] = await Promise.all([getRate(), fetch(st.set.platform === 'x' ? 'stats-x.json' : 'stats.json').then(r => r.json()).catch(() => null), refreshCandles('BTC', true)]);
     st.rate = rate; LS.set('rate', rate); st.stats = stats;
-    const btc = st.candles.BTC; st.reg = E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined));
+    const dop = await fetch(SERWER + '/doplyw', { signal: AbortSignal.timeout(6000) }).then(r => r.ok ? r.json() : null).then(d => d && !d.brak ? d : null).catch(() => null);
+    const btc = st.candles.BTC; st.reg = E.zDoplywem(E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined)), dop);
     const held = new Set(st.pos.map(p => p.sym));
     const syms = [...new Set([...coinList().map(c => c[0]), ...held])].filter(s => s !== 'BTC');
     for (let i = 0; i < syms.length; i += 8) {
@@ -73,7 +74,7 @@ async function load() {
 function analyzeAll() {
   for (const s in st.candles) {
     const d = st.candles[s]; if (!d || d.length < 230) continue;
-    try { st.res[s] = E.analyze(d, st.reg, null, opt()); } catch (e) { console.warn(s, e); }
+    try { st.res[s] = E.analyze(d, st.reg, null, { ...opt(), wielka: wielka(s) }); } catch (e) { console.warn(s, e); }
   }
 }
 const DEC = LS.get('dec', {}); // cena o 9:00 w dniu decyzji, per pozycja
@@ -172,7 +173,7 @@ async function notify() {
 const LOGOS = new Set(["BTC", "ETH", "SOL", "XRP", "NEAR", "BNB", "DOGE", "SUI", "UNI", "PEPE", "TRX", "AVAX", "ADA", "LINK", "QNT", "LTC", "AAVE", "ARB", "STRK", "HBAR", "XLM", "FET", "BCH", "FIL", "DASH", "DOT", "APT", "ICP", "TIA", "RAY", "POL", "OP", "VTHO", "SEI", "ALGO", "SAND", "RENDER", "CAKE", "GTC", "JUP", "PYTH", "SHIB", "PENDLE", "CRV", "RLC", "LDO"]);
 const logo = (s, lg) => `<span class="cl${lg ? ' lg' : ''}">${LOGOS.has(s) ? `<img src="img/coins/${esc(s)}.svg" alt="" loading="lazy">` : `<b>${esc(s.slice(0, 4))}</b>`}</span>`;
 const ic = (id, cls = '') => `<svg class="${cls}"><use href="#i-${id}"/></svg>`;
-const STATE_IC = { KUP: 'up', TRZYMAJ: 'up', BLISKO: 'alert', UWAGA: 'alert', SPRZEDAJ: 'down', CZEKAJ: 'pause', 'SŁABA': 'pause', 'RYNEK SPADA': 'pause', 'NIE KUPUJ': 'pause' };
+const STATE_IC = { KUP: 'up', OBSERWUJ: 'alert', TRZYMAJ: 'up', BLISKO: 'alert', UWAGA: 'alert', SPRZEDAJ: 'down', CZEKAJ: 'pause', 'SŁABA': 'pause', 'RYNEK SPADA': 'pause', 'NIE KUPUJ': 'pause' };
 const tag = s => `<span class="tag t-${s.split(' ')[0]}">${s}</span>`;
 const zl = v => Math.round(v).toLocaleString('pl-PL') + ' zł';
 function spark(d, n = 30) {
@@ -186,12 +187,17 @@ const flash = s => st.flash?.[s] ? (st.flash[s] > 0 ? ' flash-up' : ' flash-dn')
 const TITLES = { market: 'Rynek', coin: 'Szczegóły', btc: 'Odwrócenie rynku', wallet: 'Portfel', info: 'Jak to działa', bot: 'Bot (próba)' };
 
 // ---------- Rynek ----------
-const ORDER = { KUP: 0, BLISKO: 1, CZEKAJ: 2, 'SŁABA': 3, 'RYNEK SPADA': 4 };
+const ORDER = { KUP: 0, BLISKO: 1, OBSERWUJ: 2, CZEKAJ: 3, 'SŁABA': 4, 'RYNEK SPADA': 5 };
+const ranga = s => (coinList().find(c => c[0] === s) || [])[2] ?? null;
+const wielka = s => { const r = ranga(s); return r !== null && r <= E.NAJWIEKSZE; };
 function regimeHtml() {
   const g = st.reg; if (!g) return '<div class="skel"></div>';
   const prog = Math.max(0, Math.min(1, g.price / g.e200));
   if (g.now) return `<div class="regime ok"><div class="rh"><div class="ri">${ic('up')}</div><div><h3>Rynek rośnie. Sygnały KUP są aktywne.</h3>
     <p>Bitcoin (${pln(g.price)}) jest nad rosnącą średnią 200-dniową. W takich warunkach strategia zarabiała.</p></div></div>
+    <button class="btn ghost" data-v="btc">Szczegóły ${ic('chev')}</button></div>`;
+  if (g.trend) return `<div class="regime bad"><div class="rh"><div class="ri">${ic('pause')}</div><div><h3>Wstrzymaj się z kupnem.</h3>
+    <p>Bitcoin jest w trendzie wzrostowym, ale z rynku krypto odpływają dolary (stablecoiny ${pct(g.doplyw.zmiana)} w 30 dni).</p></div></div>
     <button class="btn ghost" data-v="btc">Szczegóły ${ic('chev')}</button></div>`;
   const below = g.price < g.e200;
   return `<div class="regime bad"><div class="rh"><div class="ri">${ic('bear')}</div><div><h3>Rynek w trendzie spadkowym. Nie kupuj.</h3>
@@ -201,7 +207,7 @@ function regimeHtml() {
 }
 function marketRows() {
   return Object.entries(st.res).filter(([s]) => coinList().some(c => c[0] === s))
-    .sort(([, a], [, b]) => (ORDER[a.state] - ORDER[b.state]) || (ORDER[a.state] < 3 ? a.dist - b.dist : b.score - a.score));
+    .sort(([, a], [, b]) => (ORDER[a.state] - ORDER[b.state]) || (ORDER[a.state] < 4 ? a.dist - b.dist : b.score - a.score));
 }
 function renderMarket() {
   const all = marketRows(), rows = all.filter(([, r]) => st.filter === 'all' || r.state === st.filter);
@@ -219,14 +225,14 @@ function renderMarket() {
       <td class="num${flash(s)}"><b>${pln(r.price)}</b></td><td class="num ${cls(r.chg7)}">${pct(r.chg7)}</td><td class="num c-30 ${cls(r.chg30)}">${pct(r.chg30)}</td>
       <td>${spark(st.candles[s])}</td><td>${tag(r.state)}</td><td class="num">${r.score}</td><td class="num mute c-dist">${r.dist > 0 && r.regOk ? pct(r.dist, false) : '–'}</td></tr>`).join('')}
     </tbody></table>`;
-  const tot = all.length || 1, seg = [['KUP', cnt('KUP'), 'var(--buy)'], ['Blisko', cnt('BLISKO'), 'var(--warn)'], ['Czekaj', cnt('CZEKAJ'), '#5b6270'], ['Słabe / spadek', cnt('SŁABA') + cnt('RYNEK SPADA'), '#2c3038']];
+  const tot = all.length || 1, seg = [['KUP', cnt('KUP'), 'var(--buy)'], ['Blisko', cnt('BLISKO'), 'var(--warn)'], ['Obserwuj', cnt('OBSERWUJ'), 'var(--blue)'], ['Czekaj', cnt('CZEKAJ'), '#5b6270'], ['Słabe / spadek', cnt('SŁABA') + cnt('RYNEK SPADA'), '#2c3038']];
   let acc = 0; const C = 2 * Math.PI * 46;
   const donut = `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="46" fill="none" stroke="#1d2027" stroke-width="14"/>${seg.map(([, n, col]) => { const l = n / tot * C; const o = `<circle cx="60" cy="60" r="46" fill="none" stroke="${col}" stroke-width="14" stroke-dasharray="${l} ${C - l}" stroke-dashoffset="${-acc}" transform="rotate(-90 60 60)"/>`; acc += l; return o; }).join('')}
     <text x="60" y="56" text-anchor="middle" fill="var(--mute)" font-size="11" font-weight="600">KUP</text><text x="60" y="78" text-anchor="middle" fill="var(--ink)" font-size="24" font-weight="800">${cnt('KUP')}</text></svg>`;
   const btc = st.res.BTC;
   $('#v-market').innerHTML = `<div class="grid-m"><div>
       ${regimeHtml()}
-      <div class="filters">${[['all', `Wszystkie (${all.length})`], ['KUP', `Kup (${cnt('KUP')})`], ['BLISKO', `Blisko (${cnt('BLISKO')})`]].map(([f, l]) => `<button class="chip ${st.filter === f ? 'on' : ''}" data-f="${f}">${l}</button>`).join('')}</div>
+      <div class="filters">${[['all', `Wszystkie (${all.length})`], ['KUP', `Kup (${cnt('KUP')})`], ['BLISKO', `Blisko (${cnt('BLISKO')})`], ['OBSERWUJ', `Obserwuj (${cnt('OBSERWUJ')})`]].map(([f, l]) => `<button class="chip ${st.filter === f ? 'on' : ''}" data-f="${f}">${l}</button>`).join('')}</div>
       ${rows.length ? `<div class="list">${mobile}</div><div class="card tblwrap">${table}</div>` : empty}
       <p class="upd">${st.loadedAt ? `Dane: Binance · kurs USD/PLN ${st.rate.toFixed(3)} · odświeżono ${new Date(st.loadedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}` : ''}</p>
     </div>
@@ -257,11 +263,12 @@ function verdictHtml(s, r, p) {
   const P = {
     KUP: ['KUP', `${r.liveKup ? 'Cena właśnie przebiła najwyższy poziom z 50 dni' : 'Dzień zamknął się na najwyższym poziomie od 50 dni'}, a cały rynek rośnie. ${pool ? `W przeszłości ${pct(pool.win, false)} takich sygnałów kończyło się zyskiem, a zyski były średnio ${(pool.avgWin / -pool.avgLoss).toFixed(1)}× większe niż straty.` : ''}`],
     BLISKO: ['BLISKO', `KUP pojawi się, gdy cena przebije <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}). Wtedy od razu dostaniesz wiadomość na WhatsAppie.`],
-    CZEKAJ: ['CZEKAJ', `Trend jest w porządku, ale brakuje wybicia. KUP pojawi się powyżej <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}).`],
+    OBSERWUJ: ['OBSERWUJ', `${r.wybicie ? 'Cena przebiła najwyższy poziom z 50 dni' : `Do wybicia brakuje ${pct(r.dist, false)}`}, ale ta moneta nie należy do ${E.NAJWIEKSZE} największych na świecie według obrotów. W teście od 2024 roku kupowanie takich mniejszych monet przynosiło straty, dlatego nie dostaniesz tu sygnału KUP.`],
+    CZEKAJ: ['CZEKAJ', `Trend jest w porządku, ale brakuje wybicia. ${wielka(s) ? 'KUP' : 'OBSERWUJ'} pojawi się powyżej <b class="num">${pln(r.trigger)}</b> (brakuje ${pct(r.dist, false)}).`],
     'SŁABA': ['NIE KUPUJ', `Cena jest pod średnią 200-dniową (${pln(r.e200)}), więc trend tej monety jest spadkowy.`],
-    'RYNEK SPADA': ['NIE KUPUJ', 'Bitcoin jest w trendzie spadkowym, a wtedy prawie wszystkie kryptowaluty spadają razem z nim. Poczekaj na zielony baner na ekranie Rynek.'],
+    'RYNEK SPADA': ['NIE KUPUJ', st.reg?.trend ? 'Z rynku krypto odpływają dolary (stablecoiny). W teście kupowanie w takich okresach dawało gorsze wyniki. Poczekaj na zielony baner na ekranie Rynek.' : 'Bitcoin jest w trendzie spadkowym, a wtedy prawie wszystkie kryptowaluty spadają razem z nim. Poczekaj na zielony baner na ekranie Rynek.'],
   }[r.state];
-  const vcls = r.state === 'KUP' ? 'KUP' : r.state === 'BLISKO' ? 'BLISKO' : 'x';
+  const vcls = r.state === 'KUP' ? 'KUP' : ['BLISKO', 'OBSERWUJ'].includes(r.state) ? r.state : 'x';
   const sizing = st.set.capital ? (() => { const stopD = 1 - r.stopIfBuy / r.closePrice, amt = Math.min(st.set.capital * 0.02 / stopD, st.set.capital / 4);
     return `<div class="wide"><b class="num gold">${zl(amt)}</b><span>ile kupić – na stopie stracisz najwyżej ${zl(amt * stopD)} (2% kapitału)</span></div>`; })()
     : `<div class="wide"><b>Ile kupić?</b><span>wpisz swój kapitał w „Jak to działa” → Ustawienia</span></div>`;
@@ -276,7 +283,7 @@ function verdictHtml(s, r, p) {
 }
 function renderCoin(s) {
   if (st.candles[s] && st.candles[s].length < 900 && !st.fullBusy?.[s]) { (st.fullBusy ??= {})[s] = 1; refreshCandles(s, true).then(() => { analyzeAll(); if (location.hash === '#coin-' + s) renderCoin(s); }).catch(() => {}); }
-  const r = st.res[s] || (st.candles[s] && E.analyze(st.candles[s], st.reg, null, opt()));
+  const r = st.res[s] || (st.candles[s] && E.analyze(st.candles[s], st.reg, null, { ...opt(), wielka: wielka(s) }));
   const v = $('#v-coin');
   if (!r) { v.innerHTML = `<button class="back" data-back>${ic('back')}Wróć</button><div class="skel"></div>`; return; }
   const p = st.pos.find(x => x.sym === s), pr = p ? posRes(p) : r, cs = st.stats?.coins?.[s];
@@ -376,7 +383,7 @@ function btcModel() {
 function renderBtc() {
   const v = $('#v-btc'); const M = btcModel();
   if (!M) { v.innerHTML = '<div class="skel"></div>'; return; }
-  const ok1 = M.price > M.e200, ok2 = M.rising, now = ok1 && ok2, sinceDays = M.since ? M.i - M.since : 0;
+  const ok1 = M.price > M.e200, ok2 = M.rising, dop = st.reg?.doplyw, ok3 = !dop || dop.ok, now = ok1 && ok2 && ok3, sinceDays = M.since ? M.i - M.since : 0;
   const dfmt = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric' });
   const prog = Math.min(1, M.price / M.e200);
   v.innerHTML = `<button class="back" data-back>${ic('back')}Wróć</button>
@@ -384,11 +391,12 @@ function renderBtc() {
       <div class="hp"><div class="price num${flash('BTC')}">${pln(M.price)}</div><span class="num mute">${Math.round(M.price).toLocaleString('pl-PL')} $</span></div></div>
     <div class="grid-c"><div class="col">
       <div class="verdict v-${now ? 'KUP' : 'x'}"><div class="vh"><div class="vi">${ic(now ? 'up' : 'clock')}</div><div class="big">${now ? 'Rynek rośnie' : 'Jeszcze nie'}</div></div>
-        <p>${now ? 'Oba warunki są spełnione – sygnały KUP są aktywne.' : `Trend spadkowy trwa od ${sinceDays} dni. Sygnały KUP wrócą, gdy oba warunki będą spełnione:`}</p>
+        <p>${now ? 'Wszystkie warunki są spełnione – sygnały KUP są aktywne.' : `${sinceDays ? `Trend spadkowy trwa od ${sinceDays} dni. ` : ''}Sygnały KUP wrócą, gdy ${dop ? 'wszystkie' : 'oba'} warunki będą spełnione:`}</p>
         <ul class="checks"><li class="${ok1 ? 'yes' : 'no'}"><span class="ci">${ic(ok1 ? 'check' : 'x')}</span><span>Bitcoin nad średnią 200-dniową (${Math.round(M.e200).toLocaleString('pl-PL')} $)${ok1 ? '' : ` – brakuje <b class="num">${pct(M.gap, false)}</b>`}</span></li>
-          <li class="${ok2 ? 'yes' : 'no'}"><span class="ci">${ic(ok2 ? 'check' : 'x')}</span><span>Średnia 200-dniowa rośnie${ok2 ? '' : ` – teraz spada o ${pct(-M.slope, false)} tygodniowo`}</span></li></ul>
+          <li class="${ok2 ? 'yes' : 'no'}"><span class="ci">${ic(ok2 ? 'check' : 'x')}</span><span>Średnia 200-dniowa rośnie${ok2 ? '' : ` – teraz spada o ${pct(-M.slope, false)} tygodniowo`}</span></li>
+          ${dop ? `<li class="${ok3 ? 'yes' : 'no'}"><span class="ci">${ic(ok3 ? 'check' : 'x')}</span><span>Na rynek dopływają dolary (stablecoiny z 30 dni: <b class="num">${pct(dop.zmiana)}</b>)</span></li>` : ''}</ul>
         <div style="margin-top:14px"><div class="mlabel"><span>${(prog * 100).toFixed(0)}% drogi do średniej</span></div><div class="meter ${now ? 'ok' : ''}" style="height:12px;margin-top:6px"><i style="width:${(prog * 100).toFixed(1)}%"></i></div></div></div>
-      ${now ? '' : `<div class="card"><h3>Kiedy może wrócić KUP?</h3><p class="sub" style="margin:-4px 0 6px">Jeśli Bitcoin będzie rósł w stałym tempie:</p>
+      ${now ? '' : `<div class="card"><h3>Kiedy może wrócić KUP?</h3><p class="sub" style="margin:-4px 0 6px">To nie prognoza, tylko rachunek: jeśli Bitcoin będzie rósł w stałym tempie${dop ? ' i wrócą dolary' : ''}:</p>
         <table class="trades"><thead><tr><th>Tempo wzrostu</th><th>Za ile</th><th>Kiedy</th><th>Cena BTC</th></tr></thead><tbody>
         ${M.scen.map(x => `<tr><td>${x.l}</td><td class="num">${x.days ? weeks(x.days) : '> 2 lata'}</td><td>${x.days ? dfmt(x.path[x.days - 1][0]) : '–'}</td><td class="num">${x.days ? Math.round(x.price / 1000) + ' tys. $' : '–'}</td></tr>`).join('')}</tbody></table>
         <p class="sub" style="margin:10px 0 0">Tempo z ostatnich 4 tygodni: <b class="num ${cls(M.pace)}">${pct(M.pace)}</b> tygodniowo${M.paceSim?.days ? ` – gdyby się utrzymało, KUP wróciłby ok. ${dfmt(M.paceSim.path[M.paceSim.days - 1][0])}` : ' – w tym tempie KUP nie wróci'}. Zwykłe korekty trwały 1–3 miesiące, bessy (2018, 2022, 2025–26) 10–14 miesięcy.</p></div>`}
@@ -465,11 +473,11 @@ function botLine(p, base) {
 }
 // ten sam bot na różnych kwotach, liczony od tej samej chwili
 function kwotyCard(b, wez, kwoty, dl) {
-  const pos = wez(st.botV, b.kapital).rodzaj === 'posrednik', wsp = pos && wez(st.botV, kwoty[1]).wsp, od = pos ? wsp?.od : wez(st.botV, b.kapital).start;
-  const w = kwoty.map(q => { const p = pos && q === b.kapital ? wsp?.pct500 ?? 0 : wez(st.botV, q).pct; return `<tr><td>${dl(q)}</td><td class="num ${cls(Math.round(p * q * 100))}">${zl2(p * q)}</td><td class="num">${pct2(p)}</td></tr>`; }).join('');
+  const pos = wez(st.botV, b.kapital).rodzaj === 'posrednik', wsp = pos && wez(st.botV, kwoty[1]).wsp, od = wsp ? wsp.od : wez(st.botV, b.kapital).start;
+  const w = kwoty.map(q => { const p = wsp && q === b.kapital ? wsp.pct500 : wez(st.botV, q).pct; return `<tr><td>${dl(q)}</td><td class="num ${cls(Math.round(p * q * 100))}">${zl2(p * q)}</td><td class="num">${pct2(p)}</td></tr>`; }).join('');
   const kiedy = od ? new Date(od).toLocaleString('pl-PL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
   return `<div class="card"><h3>Ten sam bot na różnych kwotach</h3><table class="trades"><thead><tr><th>Kwota</th><th>Wynik</th><th>Procent</th></tr></thead><tbody>${w}</tbody></table>
-    <p class="sub" style="margin:10px 0 0">Liczone od tej samej chwili: ${kiedy}${pos ? ', dlatego 500 zł ma tu inny wynik niż na kafelku' : ''}. ${pos ? 'Każda kwota handluje osobno. Jeśli procent wyraźnie spada przy większej kwocie, giełda nie przyjmuje tak dużych zleceń.' : 'Tu wynik jest przeliczony z 500 zł. Zakłada, że giełda przyjmie całe zlecenie, a przy dużych kwotach może nie przyjąć.'}</p></div>`;
+    <p class="sub" style="margin:10px 0 0">Liczone od tej samej chwili: ${kiedy}${wsp ? ', dlatego 500 zł ma tu inny wynik niż na kafelku' : ''}. ${pos ? 'Każda kwota handluje osobno. Jeśli procent wyraźnie spada przy większej kwocie, giełda nie przyjmuje tak dużych zleceń.' : 'Tu wynik jest przeliczony z 500 zł. Zakłada, że giełda przyjmie całe zlecenie, a przy dużych kwotach może nie przyjąć.'} Zysk pracuje dalej: kolejne zlecenia liczą się od aktualnej wartości, nie od kwoty startowej. Strata działa tak samo.</p></div>`;
 }
 function renderBot() {
   const el = $('#v-bot'), b = st.bot;
@@ -517,7 +525,8 @@ function renderInfo() {
   const rule = (c, i, t, d) => `<div class="rule ${c}"><div class="ri">${ic(i)}</div><div><b>${t}</b><span>${d}</span></div></div>`;
   $('#v-info').innerHTML = `<div class="info"><div class="grid-c"><div class="col">
     <div class="card"><h3>Zasady kupna i sprzedaży</h3><div class="rules">
-      ${rule('r-buy', 'up', 'KUP', 'Bitcoin nad rosnącą średnią 200-dniową, moneta nad swoją średnią 200-dniową i cena przebija najwyższy poziom z 50 dni. Wiadomość przychodzi od razu.')}
+      ${rule('r-buy', 'up', 'KUP', 'Bitcoin nad rosnącą średnią 200-dniową, na rynek dopływają dolary (stablecoinów jest więcej niż 30 dni temu), a moneta z 20 największych (także sam BTC) jest nad swoją średnią 200-dniową i przebija najwyższy poziom z 50 dni. Wiadomość przychodzi od razu.')}
+      ${rule('r-warn', 'alert', 'OBSERWUJ', 'Mniejsza moneta wybija albo jest tego blisko. Tylko do obserwacji: w teście od 2024 takie zakupy traciły.')}
       ${rule('r-buy', 'check', 'TRZYMAJ', 'Trend trwa. Stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× dzienna zmienność (ATR). Stop startowy: zakup minus 2,5× ATR.')}
       ${rule('r-warn', 'alert', 'UWAGA', 'Cena jest mniej niż 3% nad stopem albo chwilowo pod nim. Liczy się zamknięcie dnia (01:00) – nie sprzedawaj w panice w ciągu dnia.')}
       ${rule('r-sell', 'down', 'SPRZEDAJ', 'Dzień zamknął się pod stopem, a o 9:00 cena nadal jest pod stopem. W nocy dostajesz tylko „nic nie rób, decyzja o 9:00”. Także: po 20 dniach bez zysku.')}
@@ -525,17 +534,17 @@ function renderInfo() {
     </div></div>
     <div class="card"><h3>Dlaczego tak, a nie Fibonacci i świeczki</h3><p style="margin:0">Na historii testowałem formacje (szczyty i dołki, Fibonacci 38–62%, przecięcia średnich, MACD, RSI, wolumen), łapanie dołków i wybicia. Po opłatach formacje i łapanie dołków traciły, a wybicia z filtrem rynku zarabiały. Formacje zostały jako opis i „siła trendu”.</p></div>
     <div class="card"><h3>Jak grać, żeby wyszło jak w testach</h3><ul>
-      <li><b>Kupuj na Revolut X</b> – opłata 0–0,09% zamiast 1,49% + spread. W symulacji portfela od 2023: ok. 20–35% rocznie zamiast 0–2%.</li>
+      <li><b>Kupuj na Revolut X</b> – opłata 0–0,09% zamiast 1,49% + spread. W uczciwym teście portfela od 2023: ok. 27% rocznie zamiast 16%.</li>
       <li><b>Najwyżej 6 pozycji</b>, każda tak duża, żeby strata na stopie wynosiła ok. 2% kapitału. Aplikacja liczy kwotę sama.</li>
       <li><b>Trzymaj się sygnałów.</b> Na 3 transakcje zwykle 2 to małe straty, a 1 duży zysk, który pokrywa resztę z nawiązką.</li></ul></div>
   </div><div class="col">
-    ${P ? `<div class="card"><h3>Wyniki testów strategii</h3><p class="sub" style="margin:-4px 0 10px">${Object.keys(s.coins).length} monet, ${P.n} transakcji, opłata ${String(s.settings?.feePct ?? st.set.feePct).replace('.', ',')}%</p>
+    ${P ? `<div class="card"><h3>Wyniki testów strategii</h3><p class="sub" style="margin:-4px 0 10px">20 największych monet z danego okresu (też tych, które upadły), ${P.n} transakcji, opłata ${String(s.settings?.feePct ?? st.set.feePct).replace('.', ',')}%</p>
       <div class="stats"><div><b class="num">${pct(P.win, false)}</b><span>zyskownych</span></div><div><b class="num up">${pct(P.avgWin)}</b><span>średni zysk (~${days(P.medDaysWin)})</span></div><div><b class="num dn">${pct(P.avgLoss)}</b><span>średnia strata (~${days(P.medDaysLoss)})</span></div></div>
-      <div class="stats" style="grid-template-columns:1fr 1fr;margin-top:8px"><div><b class="num up">${pct(P.avg)}</b><span>średnio na transakcję</span></div><div><b class="num ${cls(O.avg)}">${pct(O.avg)}</b><span>od 2023 (${O.n} transakcji, dane bez dopasowania)</span></div></div>
+      <div class="stats" style="grid-template-columns:1fr 1fr;margin-top:8px"><div><b class="num up">${pct(P.avg)}</b><span>średnio na transakcję</span></div><div><b class="num ${cls(O.avg)}">${pct(O.avg)}</b><span>od 2023 (${O.n} transakcji)</span></div></div>
       <h3 style="margin-top:16px">Średni wynik transakcji rok po roku</h3>
       <div class="yrbars">${yrs.map(([y, v]) => { const h = Math.abs(v.avg) / maxAbs * 46; return `<div class="yb"><div class="col" style="height:${h}%;${v.avg >= 0 ? 'bottom:50%' : 'top:50%'};background:${v.n ? (v.avg >= 0 ? 'var(--buy)' : 'var(--sell)') : 'transparent'}"></div><span class="val num ${cls(v.avg)}" style="${v.avg >= 0 ? `bottom:calc(50% + ${h}% + 2px)` : `top:calc(50% + ${h}% + 2px)`}">${v.n ? pct(v.avg) : 'z boku'}</span><span class="lbl">${y.slice(2)}</span></div>`; }).join('')}</div>
-      <p class="sub" style="margin:28px 0 0"><b>Uczciwy test portfela</b> (6 pozycji, każdego dnia tylko monety płynne w tamtym momencie, łącznie z tymi, które później upadły, np. LUNA): <b>2020–2026 ok. 45% rocznie, 2023–2026 ok. 12–15% rocznie</b>, najgorszy spadek portfela ok. 40–50%. Powyższe liczby dotyczą dzisiejszej listy monet i są przez to wyższe.</p>
-      <p class="sub" style="margin:10px 0 0">W 2022 (bessa) filtr rynku nie dał ani jednego sygnału. W 2025–2026 rynek szedł bokiem i w dół, a strategia traciła po trochu.</p></div>` : ''}
+      ${s.portfel ? `<p class="sub" style="margin:28px 0 0"><b>Test portfela</b> (6 pozycji naraz): od 2019 <b>${s.portfel.od2019[0].toFixed(0)}% rocznie</b>, od 2023 <b>${s.portfel.od2023[0].toFixed(0)}% rocznie</b>, najgorszy spadek po drodze ${s.portfel.od2019[1].toFixed(0)}%. Dla porównania kupowanie wybić na wszystkich ${Object.keys(s.coins).length} śledzonych monetach dawało od 2023 roku ${s.portfel.stare63od2023[0].toFixed(0)}% rocznie.</p>` : ''}
+      <p class="sub" style="margin:10px 0 0">W 2022 (bessa) nie było ani jednego KUP. W 2025–2026 rynek szedł bokiem i w dół, a strategia traciła po trochu. Reguły dobierałem na tych samych latach, więc prawdziwy wynik może być gorszy.</p></div>` : ''}
     <div class="card"><h3>Ustawienia</h3><div class="form">
       <label>Gdzie kupujesz<select id="plat"><option value="revolut" ${st.set.platform !== 'x' ? 'selected' : ''}>Revolut – zakładka Krypto (1,49% + spread)</option><option value="x" ${st.set.platform === 'x' ? 'selected' : ''}>Revolut X (0–0,09%)</option></select></label>
       <div class="two"><label>Opłata, % przy transakcji<input id="fee" type="number" step="0.01" value="${esc(st.set.feePct)}"></label><label>Ile masz na krypto (zł)<input id="cap" type="number" inputmode="decimal" value="${esc(st.set.capital || '')}"></label></div>

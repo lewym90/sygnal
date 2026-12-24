@@ -52,7 +52,7 @@ export function trendCena(v, ref, t) { // wycena na bieżąco
 }
 export function trendUstaw(v, kier, ref, t, zapisz) {
   for (const [s, w] of Object.entries(kier)) { const c = ref[s], p = v.fut[s] ??= { ile: 0, cena: c, t, w: 0 }, cel = w * 0.5 * v.gotowka / c, zm = Math.abs(cel - p.ile) * c;
-    if (p.w === w && zm < 0.1 * v.kapital) continue; // sam dryf ceny: bez zbędnych zleceń
+    if (p.w === w && zm < 0.1 * v.gotowka) continue; // sam dryf ceny: bez zbędnych zleceń
     const m = v.monety[s] ??= { wynik: 0, n: 0 }; m.wynik -= zm * PROW_FUT; m.n++; v.gotowka -= zm * PROW_FUT; v.obrot += zm; if (cel > p.ile) v.kupna++; else v.sprzedaze++;
     p.ile = cel; p.w = w; p.cena = c; p.t = t; zapisz(v, [t, s, w > 0 ? 'W' : 'D', c, Math.abs(cel) * c, 0]); }
 }

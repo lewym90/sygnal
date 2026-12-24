@@ -24,9 +24,18 @@ for (let i = 0; i < cands.length; i += 10) {
   }));
 }
 rows.sort((a, b) => b[2] - a[2]);
+// miejsce w światowym rankingu obrotów (cały Binance, nie tylko monety z Revolut X): KUP dostaje tylko pierwsza 20
+const NIE = /^(USDC|FDUSD|TUSD|DAI|EUR|USDP|BUSD|PAXG|XAUT|AEUR|USD1|EURI|USDE|BFUSD|XUSD|RLUSD|USDS|U|WBTC|WBETH|BNSOL)$/;
+const dzis = (await j('https://data-api.binance.vision/api/v3/ticker/24hr')).filter(x => x.symbol.endsWith('USDT') && usdt.has(x.symbol.slice(0, -4)) && !NIE.test(x.symbol.slice(0, -4))).sort((a, b) => b.quoteVolume - a.quoteVolume).slice(0, 120).map(x => x.symbol.slice(0, -4));
+const swiat = [];
+for (let i = 0; i < dzis.length; i += 10) await Promise.all(dzis.slice(i, i + 10).map(async b => { try {
+  const k = await j(`https://data-api.binance.vision/api/v3/klines?symbol=${b}USDT&interval=1d&limit=260`); if (k.length >= 251) swiat.push([b, k.slice(-31, -1).reduce((a, x) => a + +x[7], 0)]); } catch {} }));
+swiat.sort((a, b) => b[1] - a[1]);
+if (swiat.length < 60) { console.error('za mało danych do rankingu'); process.exit(1); }
+const ranga = b => { const i = swiat.findIndex(x => x[0] === b); return i < 0 ? null : i + 1; };
 if (rows.length < 30) { console.error('za mało danych, nie zmieniam listy'); process.exit(1); }
-const list = rows.slice(0, N).map(([s, n]) => [s, n]);
-if (!list.some(x => x[0] === 'BTC')) list.unshift(['BTC', 'Bitcoin']);
-fs.writeFileSync(new URL('../coins.js', import.meta.url), `// Generowane co tydzień przez tools/build-coins.mjs (${new Date().toISOString().slice(0, 10)}).\n// ${N} kryptowalut z Revolut X o największym obrocie (30 dni), z co najmniej 250 dniami historii.\nexport const COINS = [\n${list.map(x => '  ' + JSON.stringify(x)).join(',\n')}\n];\n`);
+const list = rows.slice(0, N).map(([s, n]) => [s, n, ranga(s)]);
+if (!list.some(x => x[0] === 'BTC')) list.unshift(['BTC', 'Bitcoin', 1]);
+fs.writeFileSync(new URL('../coins.js', import.meta.url), `// Generowane co tydzień przez tools/build-coins.mjs (${new Date().toISOString().slice(0, 10)}).\n// ${N} kryptowalut z Revolut X o największym obrocie (30 dni), z co najmniej 250 dniami historii. Trzecia wartość: miejsce w światowym rankingu obrotów.\nexport const COINS = [\n${list.map(x => '  ' + JSON.stringify(x)).join(',\n')}\n];\n`);
 fs.writeFileSync(new URL('../coins.json', import.meta.url), JSON.stringify(list));
 console.log('monet:', list.length, list.map(x => x[0]).join(' '));

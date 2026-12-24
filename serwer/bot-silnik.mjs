@@ -89,7 +89,7 @@ export class Silnik {
       const o = q.zlec[i][x.para]; if (!o) return;
       const kw = x.cena * x.ile * this.u.udzial;
       if (o.kup && x.cena < o.kup) {
-        const poz = v.poz[x.para], lim = v.kapital * this.u.naMonete - (poz?.koszt || 0), k = Math.min(kw, lim, v.gotowka);
+        const poz = v.poz[x.para], lim = this.wartosc(v) * this.u.naMonete /* od bieżącej wartości: zysk pracuje dalej */ - (poz?.koszt || 0), k = Math.min(kw, lim, v.gotowka);
         if (k < 0.2) return;
         const n = v.poz[x.para] ??= { ile: 0, koszt: 0, od: x.t }; n.ile += k / o.kup; n.koszt += k; v.gotowka -= k; v.kupna++; v.obrot += k;
         (v.monety[x.para] ??= { wynik: 0, n: 0 }).n++;

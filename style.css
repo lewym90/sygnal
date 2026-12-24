@@ -312,3 +312,6 @@ dialog label{margin-bottom:12px}
 .kwoty{display:grid;grid-template-columns:repeat(5,1fr)}
 .kwoty .chip{min-height:44px;padding-left:2px;padding-right:2px;white-space:nowrap}
 @media(max-width:480px){.kwoty{gap:6px}}
+
+.t-OBSERWUJ{color:var(--blue);background:rgba(90,162,255,.12);border-color:rgba(90,162,255,.4)}
+.v-OBSERWUJ{border-color:rgba(90,162,255,.4)}.v-OBSERWUJ .big,.v-OBSERWUJ .vi{color:var(--blue)}

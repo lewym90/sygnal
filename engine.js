@@ -23,6 +23,15 @@ export function btcRegime(btcCandles) {
   return { map, close, now: map.get(B.t[i]), price: B.c[i], e200: B.e200[i], rising: B.e200[i] > B.e200[i - 20] };
 }
 
+// Drugi warunek rynku: dopływ dolarów (stablecoinów). d = { ok, zmiana } albo null, gdy brak danych.
+export function zDoplywem(reg, d) {
+  if (!reg || !d) return reg;
+  const map = new Map(reg.map); if (!d.ok) map.set([...map.keys()].pop(), false);
+  return { ...reg, map, trend: reg.trend ?? reg.now, now: (reg.trend ?? reg.now) && d.ok, doplyw: d };
+}
+// KUP dostaje tylko 20 kryptowalut o największym obrocie na świecie (test z monetami, które upadły: szersza lista traciła)
+export const NAJWIEKSZE = 20;
+
 // ---------- wskaźniki ----------
 export function ema(a, n) {
   const k = 2 / (n + 1), o = new Array(a.length).fill(NaN);
@@ -318,6 +327,7 @@ export function analyze(candles, reg, pos, opt = DEFAULTS) {
   else if (!regOk) res.state = 'RYNEK SPADA';
   else if (S.c[i] < S.e200[i]) res.state = 'SŁABA';
   else res.state = 'CZEKAJ';
+  if (o.wielka === false && (res.state === 'KUP' || res.state === 'BLISKO')) { res.wybicie = res.state === 'KUP'; res.state = 'OBSERWUJ'; }
   res.trigger = hi50; res.dist = dist; res.regOk = regOk;
   res.stopIfBuy = (liveBreak ? price : S.c[i]) - o.initMult * S.atr[i];
   return res;
