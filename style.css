@@ -308,3 +308,7 @@ dialog label{margin-bottom:12px}
 #waBar summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;padding-left:46px}
 #waBar details p{margin:6px 0}
 #waBar summary::after{content:"▾";margin-left:6px}#waBar details[open] summary::after{content:"▴"}
+
+.kwoty{display:grid;grid-template-columns:repeat(5,1fr)}
+.kwoty .chip{min-height:44px;padding-left:2px;padding-right:2px;white-space:nowrap}
+@media(max-width:480px){.kwoty{gap:6px}}
