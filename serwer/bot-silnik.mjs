@@ -13,6 +13,15 @@ const POMIN = /^(USDC|USDT|EURC|EURI|DAI|PYUSD|RLUSD|USDG|USDS|FDUSD|TUSD|USD1|P
 export const dzienPL = t => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' });
 const krokW = (x, k, gora) => { const n = x / k; return (gora ? Math.ceil(n - 1e-7) : Math.floor(n + 1e-7)) * k; };
 
+const zUK = (p, c) => { if (!p.uk) return false; const bl = a => Math.min(Math.abs(c - a[0]), Math.abs(c - a[1])); return bl(p.uk) <= bl([p.bid, p.ask]); };
+// Czy zlecenie kupna czekające po cenie `cena` naprawdę by się zrealizowało i na jaką kwotę:
+// albo cały rynek (Binance) spadł do tej ceny, albo ktoś na Revolut X naprawdę po niej handlował (wtedy 30% tego obrotu).
+export function kupione(s, k, p, cena) {
+  if (p.ask <= cena && s.uczciwa?.[k] <= cena * 1.002) return Infinity;
+  return (s.nowe || []).reduce((a, x) => a + (x.para === k && x.cena < cena ? x.cena * x.ile : 0), 0) * s.u.udzial;
+}
+export const sprzedane = (s, k, p, cel) => p.bid >= cel && !p.duch || (s.nowe || []).some(x => x.para === k && x.cena > cel);
+
 export function nowyWariant(id, waluta, prog, kapital, t) {
   return { id, waluta, prog, start: t, kapital, gotowka: kapital, poz: {}, monety: {}, dzien: { d: dzienPL(t), od: kapital }, dni: [],
     kupna: 0, sprzedaze: 0, awaryjne: 0, obrot: 0, szczyt: kapital, dolek: 0, ostatnie: [], punkty: [[t, kapital]] };
@@ -25,7 +34,8 @@ export class Silnik {
   // transakcje: [{ id, t, para, cena, ile }]
   krok(rynek, transakcje) {
     const { t } = rynek;
-    for (const x of transakcje) if (!this.widziane.has(x.id)) { this.widziane.add(x.id); this.bufor.push(x); }
+    this.nowe = []; // świeże transakcje z księgi europejskiej (dla łowców)
+    for (const x of transakcje) if (!this.widziane.has(x.id)) { this.widziane.add(x.id); this.bufor.push(x); const p = rynek.pary[x.para]; if (p && !zUK(p, x.cena)) this.nowe.push(x); }
     if (this.widziane.size > 4000) this.widziane = new Set([...this.widziane].slice(-2000));
     // rozlicz okna, których transakcje już na pewno znamy
     while (this.kolejka.length >= 2 && this.kolejka[1].t + this.u.opoznienie <= t) {
@@ -35,7 +45,6 @@ export class Silnik {
       // przerwa w danych: starych zleceń nie rozliczamy
       if (doo - od < 20000) for (const x of okno) this.transakcja(q, x);
     }
-    this.ceny = {}; for (const [k, p] of Object.entries(rynek.pary)) this.ceny[k] = p.bid;
     this.btc.push([t, rynek.ref.BTC]); while (this.btc.length && t - this.btc[0][0] > 30 * 60e3) this.btc.shift();
     const krach = rynek.ref.BTC / Math.max(...this.btc.map(x => x[1])) - 1 < -0.015;
     const dt = this.poprz ? Math.min(30000, t - this.poprz) : 0; this.poprz = t;
@@ -47,6 +56,10 @@ export class Silnik {
       this.obserwacje[k] = (this.obserwacje[k] || 0) + 1;
       uczciwa[k] = r2 * (1 + this.baza[k]);
     }
+    this.uczciwa = uczciwa;
+    // duch: giełda na chwilę pokazuje cenę oderwaną od rynku, po której nikt nie handluje. Nie wyceniamy po niej i nie sprzedajemy awaryjnie.
+    const stare = this.ceny; this.ceny = {};
+    for (const [k, p] of Object.entries(rynek.pary)) { p.duch = !!uczciwa[k] && this.obserwacje[k] >= 20 && Math.abs(p.bid / uczciwa[k] - 1) > 0.015 + (p.ask / p.bid - 1) / 2; this.ceny[k] = p.duch && stare[k] ? stare[k] : p.bid; }
     const zlec = this.w.map(v => this.wystaw(v, rynek, uczciwa, t, krach));
     this.kolejka.push({ t, zlec, pary: rynek.pary });
   }
@@ -61,13 +74,14 @@ export class Silnik {
     const z = {};
     for (const [k, p] of Object.entries(rynek.pary)) {
       const [s, w] = k.split('/'); if (w !== v.waluta || POMIN.test(s)) continue;
-      const f = uczciwa[k], poz = v.poz[k]; if (poz) poz.ostCena = p.bid;
+      const poza = v.tylko && !v.tylko.includes(s);
+      const f = uczciwa[k], poz = v.poz[k]; if (p.duch) continue; if (poz) poz.ostCena = p.bid;
       // awaryjne wyjście po cenie rynkowej
       if (poz && (p.bid * poz.ile < poz.koszt * (1 - u.stopMonety) || t - poz.od > u.maksGodzin * 3600e3)) { this.sprzedaj(v, k, poz.ile, p.bid, t, true); continue; }
       if (!f || this.obserwacje[k] < 20) continue;
       const e = v.prog / 1e4, o = {};
       const spread = p.ask / p.bid - 1;
-      if (!krach && !v.stopDnia && p.obrot >= u.minObrot && spread < u.maksSpread && Math.abs(this.baza[k]) < u.maksRozjazd) {
+      if (!poza && !krach && !v.stopDnia && p.obrot >= u.minObrot && spread < u.maksSpread && Math.abs(this.baza[k]) < u.maksRozjazd) {
         const b = krokW(Math.min(p.bid + p.krok, f * (1 - e)), p.krok, false);
         if (b >= p.bid && b < p.ask) o.kup = b; // tylko gdy bylibyśmy pierwsi albo na równi
       }
@@ -84,7 +98,7 @@ export class Silnik {
   transakcja(q, x) {
     const p = q.pary[x.para]; if (!p) return;
     // lista transakcji miesza księgę UE i brytyjską: liczymy tylko te, które pasują do europejskiej
-    if (p.uk) { const bl = a => Math.min(Math.abs(x.cena - a[0]), Math.abs(x.cena - a[1])); if (bl(p.uk) <= bl([p.bid, p.ask])) return; }
+    if (zUK(p, x.cena)) return;
     this.w.forEach((v, i) => {
       const o = q.zlec[i][x.para]; if (!o) return;
       const kw = x.cena * x.ile * this.u.udzial;

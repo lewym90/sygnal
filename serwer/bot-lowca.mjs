@@ -1,6 +1,6 @@
 // Łowca zrzutów (symulacja): zlecenie kupna czeka głęboko pod ceną (K × średni godzinny zakres monety).
 // Gdy cena nagle runie i odbije, sprzedaje z zyskiem jednego zakresu; jeśli nie odbije, wychodzi po 6 godzinach.
-import { nowyWariant, dzienPL } from './bot-silnik.mjs';
+import { nowyWariant, dzienPL, kupione, sprzedane } from './bot-silnik.mjs';
 export const LOWCA = { miejsca: 8, godzin: 6, maksRozjazd: 0.03 };
 const G = 3600e3;
 
@@ -30,15 +30,15 @@ export class Lowca {
       if (v.dzien.d !== d) { v.dni.push({ d: v.dzien.d, r: wart / v.dzien.od - 1 }); v.dzien = { d, od: wart }; }
       v.szczyt = Math.max(v.szczyt, wart); v.dolek = Math.min(v.dolek, wart / v.szczyt - 1);
       for (const [k, p] of Object.entries(v.poz)) {
-        const c = pary[k]; if (!c) continue; p.ostCena = c.bid;
-        if (c.bid >= p.cel) this.s.sprzedaj(v, k, p.ile, p.cel, t, false);
-        else if (g > p.godz + LOWCA.godzin) this.s.sprzedaj(v, k, p.ile, c.bid, t, true);
+        const c = pary[k]; if (!c) continue; if (!c.duch) p.ostCena = c.bid;
+        if (sprzedane(this.s, k, c, p.cel)) this.s.sprzedaj(v, k, p.ile, p.cel, t, false);
+        else if (g > p.godz + LOWCA.godzin && !c.duch) this.s.sprzedaj(v, k, p.ile, c.bid, t, true);
       }
       if (g !== this.godz) continue; // poziomy z poprzedniej godziny są nieaktualne
-      const kand = Object.entries(this.poziomy).filter(([k, x]) => x.obrot >= v.minObrot && pary[k] && !v.poz[k] && (v.przerwa?.[k] || 0) <= g && pary[k].ask <= x.c * (1 - v.K * x.R));
+      const kand = Object.entries(this.poziomy).filter(([k, x]) => x.obrot >= v.minObrot && pary[k] && !v.poz[k] && (v.przerwa?.[k] || 0) <= g && kupione(this.s, k, pary[k], x.c * (1 - v.K * x.R)) > 0);
       for (const [k, x] of kand) {
         if (Object.keys(v.poz).length >= LOWCA.miejsca) break;
-        const cena = x.c * (1 - v.K * x.R), kw = Math.min(wart / LOWCA.miejsca, v.gotowka); if (!(kw > 1)) break;
+        const cena = x.c * (1 - v.K * x.R), kw = Math.min(wart / LOWCA.miejsca, v.gotowka, kupione(this.s, k, pary[k], cena)); if (!(kw > 1)) continue;
         v.poz[k] = { ile: kw / cena, koszt: kw, od: t, godz: g, cel: cena * (1 + x.R), ostCena: pary[k].bid };
         v.gotowka -= kw; v.kupna++; v.obrot += kw; (v.monety[k] ??= { wynik: 0, n: 0 }).n++; (v.przerwa ??= {})[k] = g + LOWCA.godzin + 1;
         this.s.zapisz(v, [t, k, 'K', cena, kw, 0]);

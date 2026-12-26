@@ -1,6 +1,6 @@
 // Szybki łowca: to samo co łowca, ale na świecach 5-minutowych i tylko na dużych, starych monetach.
 // Trend: raz dziennie ustawia BTC i ETH na wzrost albo na spadek (jak kontrakty futures bez dźwigni).
-import { nowyWariant, dzienPL } from './bot-silnik.mjs';
+import { nowyWariant, dzienPL, kupione, sprzedane } from './bot-silnik.mjs';
 export const DUZE = ['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'DOGE', 'ADA', 'LINK', 'AVAX', 'LTC', 'TRX', 'SUI', 'NEAR', 'UNI', 'HBAR', 'XLM', 'BCH', 'DOT', 'AAVE'];
 export const M5 = 300e3, K = 8, CEL = 0.3, SWIEC = 12, PROW_FUT = 0.0006, FUNDING = 0.05;
 export const nowySzybki = (id, miejsca, kapital, t) => ({ ...nowyWariant(id, 'USD', 0, kapital, t), miejsca });
@@ -29,13 +29,13 @@ export class Szybki {
     const b = Math.floor(t / M5);
     for (const v of this.w) {
       const wart = this.s.wartosc(v); dzien(v, wart, t);
-      for (const [k, p] of Object.entries(v.poz)) { const c = pary[k]; if (!c) continue; p.ostCena = c.bid;
-        if (c.bid >= p.cel) this.s.sprzedaj(v, k, p.ile, p.cel, t, false); else if (b > p.swieca + SWIEC) this.s.sprzedaj(v, k, p.ile, c.bid, t, true); }
+      for (const [k, p] of Object.entries(v.poz)) { const c = pary[k]; if (!c) continue; if (!c.duch) p.ostCena = c.bid;
+        if (sprzedane(this.s, k, c, p.cel)) this.s.sprzedaj(v, k, p.ile, p.cel, t, false); else if (b > p.swieca + SWIEC && !c.duch) this.s.sprzedaj(v, k, p.ile, c.bid, t, true); }
       if (b - this.wazne > 1) continue; // poziomy najwyżej z poprzedniej świecy (chwila na pobranie nowych)
       for (const [k, x] of Object.entries(this.poziomy)) {
         if (Object.keys(v.poz).length >= v.miejsca) break;
-        if (!pary[k] || v.poz[k] || v.ostKup?.[k] === b || pary[k].ask > x.cena) continue;
-        const kw = Math.min(wart / v.miejsca, v.gotowka); if (!(kw > 1)) break;
+        if (!pary[k] || v.poz[k] || v.ostKup?.[k] === b ) continue;
+        const kw = Math.min(wart / v.miejsca, v.gotowka, kupione(this.s, k, pary[k], x.cena)); if (!(kw > 1)) continue;
         v.poz[k] = { ile: kw / x.cena, koszt: kw, od: t, swieca: b, cel: x.cena * (1 + CEL * x.d), ostCena: pary[k].bid };
         v.gotowka -= kw; v.kupna++; v.obrot += kw; (v.monety[k] ??= { wynik: 0, n: 0 }).n++; (v.ostKup ??= {})[k] = b; this.s.zapisz(v, [t, k, 'K', x.cena, kw, 0]);
       }

@@ -75,6 +75,14 @@ http.createServer((req, res) => {
   if (req.method === 'GET' && p === '/doplyw') return doplyw().then(d => odp(200, d || { brak: true }));
   if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), whatsapp, ostatnio });
   if (req.method === 'GET' && p === '/pozycje') return odp(200, pozycje);
+  if (req.method === 'GET' && p.startsWith('/nagranie')) { // publiczne ceny z giełdy, do testowania pomysłów
+    const kat = path.join(DANE, 'nagrania'), n = p.slice(10);
+    try {
+      if (!n) return odp(200, fs.readdirSync(kat).map(x => [x, fs.statSync(path.join(kat, x)).size]));
+      if (!/^\d{4}-\d\d-\d\d\.gz$/.test(n)) return odp(404, { blad: 'brak' });
+      const f = path.join(kat, n), r = fs.statSync(f).size; res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': r }); return fs.createReadStream(f, { end: r - 1 }).pipe(res);
+    } catch { return odp(404, { blad: 'brak' }); }
+  }
   if (req.method === 'GET' && p === '/bot') return odp(200, czytaj('bot-widok.json', { brak: true }));
   if (req.method === 'PUT' && p === '/pozycje') {
     if (req.headers['x-sygnal'] !== '1') return odp(403, { ok: false });
