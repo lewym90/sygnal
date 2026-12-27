@@ -57,6 +57,7 @@ async function load() {
     const [rate, stats] = await Promise.all([getRate(), fetch(st.set.platform === 'x' ? 'stats-x.json' : 'stats.json').then(r => r.json()).catch(() => null), refreshCandles('BTC', true)]);
     st.rate = rate; LS.set('rate', rate); st.stats = stats;
     const dop = await fetch(SERWER + '/doplyw', { signal: AbortSignal.timeout(6000) }).then(r => r.ok ? r.json() : null).then(d => d && !d.brak ? d : null).catch(() => null);
+    fetch(SERWER + '/panika', { signal: AbortSignal.timeout(9000) }).then(r => r.ok ? r.json() : null).then(d => { st.panika = d?.doo > Date.now() ? d : null; route(true); }).catch(() => {});
     fetch(SERWER + '/dolek', { signal: AbortSignal.timeout(9000) }).then(r => r.ok ? r.json() : null).then(d => { st.dolek = d && d.srednia ? { ...d, mapa: new Map(d.seria) } : null; route(true); }).catch(() => {});
     const btc = st.candles.BTC; st.reg = E.zDoplywem(E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined)), dop);
     const held = new Set(st.pos.map(p => p.sym));
@@ -206,17 +207,27 @@ function dolekHtml() {
     <p>Trend jest jeszcze spadkowy, ale bitcoin jest w strefie dołka: kosztuje mniej, niż średnio zapłacili za niego wszyscy posiadacze (${n(z.srednia)}). Raz w tygodniu dostaniesz na WhatsAppie wiadomość o racie: <b>1/20 kwoty</b>, którą przeznaczasz na BTC. Napiszę też, kiedy raty sprzedać.</p>${stopka}</div>`
     : `<div class="card dolek"><h3>${z.roz > -0.1 ? 'Blisko strefy dołka' : 'Do strefy dołka daleko'}</h3><p>Zaczyna się poniżej ${n(z.srednia)}. Tyle średnio zapłacili za bitcoina wszyscy posiadacze. Gdy cena spadnie niżej, napiszę na WhatsAppie, żeby kupić pierwszą ratę.</p>${stopka}</div>`;
 }
+// panika całego rynku: jedyny moment, gdy kupno „na dwa dni” ma przewagę; po terminie sprzedaży karta znika
+const wPanice = s => !!st.panika?.monety.some(([m]) => m === s); // moneta z listy paniki: jej karta zastępuje „nie kupuj”
+function panikaHtml() {
+  const p = st.panika; if (!p) return '';
+  const zostalo = p.doo - Date.now(), swieze = Date.now() - p.t < 3 * 3600e3;
+  return `<div class="verdict v-KUP dolek panika"><div class="vh"><div class="vi">${ic(swieze ? 'up' : 'clock')}</div><div class="big">${swieze ? 'Kup dziś, sprzedaj pojutrze' : 'Trzymaj do sprzedaży'}</div></div>
+    <p>${swieze ? 'Leci cały rynek naraz, a po takich chwilach zwykle odbija. Kup po równo' : 'Na nowe kupno jest już za późno. Jeśli kupiłeś po sygnale paniki, trzymaj'}: <b>${p.monety.map(([s]) => esc(s)).join(', ')}</b>.</p>
+    <p>Sprzedaż: <b class="nw">${new Date(p.doo).toLocaleString('pl-PL', { weekday: 'long', hour: '2-digit', minute: '2-digit' })}</b> (za ${czasPracy(zostalo)}). Napiszę na WhatsAppie.</p>
+    <p class="sub">${swieze ? 'Kupuj na Revolut X, w zwykłym Revolucie prowizja zjada cały zysk. ' : ''}Od 2023 roku 26 takich chwil: średnio +2,9%, 19 razy na plusie, najgorzej −7%. Wcześniej zdarzało się i −15%.</p></div>`;
+}
 function regimeHtml() {
   const g = st.reg; if (!g) return '<div class="skel"></div>';
   const prog = Math.max(0, Math.min(1, g.price / g.e200));
   if (g.now) return `<div class="regime ok"><div class="rh"><div class="ri">${ic('up')}</div><div><h3>Rynek rośnie. Sygnały KUP są aktywne.</h3>
     <p>Bitcoin (${pln(g.price)}) jest nad rosnącą średnią 200-dniową. W takich warunkach strategia zarabiała.</p></div></div>
     <button class="btn ghost" data-v="btc">Szczegóły ${ic('chev')}</button></div>`;
-  if (g.trend) return `<div class="regime bad"><div class="rh"><div class="ri">${ic('pause')}</div><div><h3>Wstrzymaj się z kupnem.</h3>
+  if (g.trend) return `<div class="regime bad"><div class="rh"><div class="ri">${ic('pause')}</div><div><h3>${st.panika ? 'Nic więcej nie kupuj.' : 'Wstrzymaj się z kupnem.'}</h3>
     <p>Bitcoin jest w trendzie wzrostowym, ale z rynku krypto odpływają dolary (stablecoiny ${pct(g.doplyw.zmiana)} w 30 dni).</p></div></div>
     <button class="btn ghost" data-v="btc">Szczegóły ${ic('chev')}</button></div>`;
   const below = g.price < g.e200;
-  return `<div class="regime bad"><div class="rh"><div class="ri">${ic('bear')}</div><div><h3>Rynek w trendzie spadkowym. Nie kupuj.</h3>
+  return `<div class="regime bad"><div class="rh"><div class="ri">${ic('bear')}</div><div><h3>Rynek w trendzie spadkowym. ${st.panika ? 'Nic więcej nie kupuj.' : 'Nie kupuj.'}</h3>
     <p>${below ? `Bitcoin jest ${pct(1 - g.price / g.e200, false)} poniżej średniej 200-dniowej.` : 'Bitcoin jest nad średnią 200-dniową, ale ona wciąż opada.'} Czekamy na odwrócenie trendu.${strefa()?.w ? ' Wyjątek: BTC jest w strefie dołka i można go kupować ratami.' : ''}</p></div></div>
     <button class="btn ghost" data-v="btc">Śledź odwrócenie ${ic('chev')}</button>
     <div class="mwrap"><div class="mlabel"><span>${(prog * 100).toFixed(0)}% drogi do średniej 200-dniowej</span><span class="num">${Math.round(g.e200).toLocaleString('pl-PL')} $</span></div><div class="meter"><i style="width:${(prog * 100).toFixed(1)}%"></i></div></div></div>`;
@@ -247,7 +258,7 @@ function renderMarket() {
     <text x="60" y="56" text-anchor="middle" fill="var(--mute)" font-size="11" font-weight="600">KUP</text><text x="60" y="78" text-anchor="middle" fill="var(--ink)" font-size="24" font-weight="800">${cnt('KUP')}</text></svg>`;
   const btc = st.res.BTC;
   $('#v-market').innerHTML = `<div class="grid-m"><div>
-      ${regimeHtml()}
+      ${panikaHtml()}${regimeHtml()}
       <div class="filters">${[['all', `Wszystkie (${all.length})`], ['KUP', `Kup (${cnt('KUP')})`], ['BLISKO', `Blisko (${cnt('BLISKO')})`], ['OBSERWUJ', `Obserwuj (${cnt('OBSERWUJ')})`]].map(([f, l]) => `<button class="chip ${st.filter === f ? 'on' : ''}" data-f="${f}">${l}</button>`).join('')}</div>
       ${rows.length ? `<div class="list">${mobile}</div><div class="card tblwrap">${table}</div>` : empty}
       <p class="upd">${st.loadedAt ? `Dane: Binance · kurs USD/PLN ${st.rate.toFixed(3)} · odświeżono ${new Date(st.loadedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}` : ''}</p>
@@ -307,9 +318,9 @@ function renderCoin(s) {
     <div class="hero">${logo(s, 1)}<div><h1>${esc(nameOf(s))}<small>${esc(s)}</small></h1><span class="sub">Siła trendu ${r.score}/100</span></div>
       <div class="hp"><div class="price num${flash(s)}">${pln(r.price)}</div><span class="num ${cls(r.chg7)}">${pct(r.chg7)} (7 dni)</span></div></div>
     <div class="grid-c"><div class="col">
-      ${s === 'BTC' && !p && strefa()?.w ? '' : verdictHtml(s, pr, p)}
+      ${!p && wPanice(s) && r.state !== 'KUP' ? panikaHtml() : s === 'BTC' && !p && strefa()?.w ? '' : verdictHtml(s, pr, p)}
       ${s === 'BTC' && !p ? dolekHtml() : ''}
-      ${p ? `<button class="btn ${pr.pos.state === 'SPRZEDAJ' ? 'gold' : 'ghost'} wide" data-sell="${esc(p.id)}">Sprzedałem ${esc(s)}</button>` : s === 'BTC' && strefa()?.w ? '' : `<button class="btn ${r.state === 'KUP' ? 'gold' : 'ghost'} wide" data-buy="${esc(s)}">Kupiłem ${esc(s)}</button>`}
+      ${p ? `<button class="btn ${pr.pos.state === 'SPRZEDAJ' ? 'gold' : 'ghost'} wide" data-sell="${esc(p.id)}">Sprzedałem ${esc(s)}</button>` : (s === 'BTC' && strefa()?.w) || (wPanice(s) && r.state !== 'KUP') ? '' : `<button class="btn ${r.state === 'KUP' ? 'gold' : 'ghost'} wide" data-buy="${esc(s)}">Kupiłem ${esc(s)}</button>`}
       <div class="card chartcard"><div class="ch"><div class="chips">${[90, 180, 365, 900].map(n => `<button class="chip ${st.range === n ? 'on' : ''}" data-range="${n}">${n < 365 ? n + ' dni' : n === 365 ? '1 rok' : 'Wszystko'}</button>`).join('')}</div></div>
         <div class="fig" id="fig"><canvas id="chart"></canvas><div class="tip" id="tip"></div></div>
         <div class="legend"><span><i style="background:var(--blue)"></i>średnia 50 dni</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span style="color:var(--buy)"><i class="d"></i>próg KUP</span>${s === 'BTC' && st.dolek ? '<span><i style="background:#c084fc"></i>średnia cena zakupu wszystkich</span>' : ''}${p ? '<span style="color:var(--sell)"><i class="d"></i>stop</span>' : ''}<span>▲ ▼ dawne kupna i sprzedaże</span></div>${(k => k && k.zaMiesiac < k.dzis * .995 ? `<p class="sub" style="margin:10px 0 0">Próg KUP to dziś <b class="num nw">${pln(k.dzis)}</b> i spada z czasem. Gdyby cena stała w miejscu, za miesiąc byłoby to ok. <b class="num nw">${pln(k.zaMiesiac)}</b>.</p>` : '')(r.state !== 'KUP' && wielka(s) && progKup(st.candles[s]))}</div>
@@ -513,7 +524,7 @@ function slupki(v, od, teraz) {
   return { dni, lista: out };
 }
 const OPISY = { e10: 'mały zysk, ale często', e20: 'większy zysk, ale rzadziej', u10: 'mały zysk, ale często', u20: 'większy zysk, ale rzadziej', e10d: 'tylko 19 dużych monet', u10d: 'tylko 19 dużych monet', e10s: 'gorsze warunki niż „częściej”', e20s: 'gorsze warunki niż „ostrożniej”',
-  l5: 'czeka na bardzo duży spadek', l4: 'czeka na duży spadek', s2: 'łapie dwa nagłe spadki naraz', s1: 'wszystko na jeden spadek', tr: 'gra na wzrost albo na spadek', dp: 'szybki łowca i trend', dc: 'szybki łowca i trend', kp: 'jak Duet, na giełdzie Kraken', kc: 'jak Duet, na giełdzie Kraken', bd: 'kupuje ratami, gdy jest tanio', bs: 'czeka na odwrócenie trendu', ko: 'gra przeciw nagłym skokom ceny', kg: 'gra tylko przy największych skokach' };
+  l5: 'czeka na bardzo duży spadek', l4: 'czeka na duży spadek', s2: 'łapie dwa nagłe spadki naraz', s1: 'wszystko na jeden spadek', tr: 'gra na wzrost albo na spadek', dp: 'szybki łowca i trend', dc: 'szybki łowca i trend', kp: 'jak Duet, na giełdzie Kraken', kc: 'jak Duet, na giełdzie Kraken', bd: 'kupuje ratami, gdy jest tanio', bs: 'czeka na odwrócenie trendu', ko: 'gra przeciw nagłym skokom ceny', kg: 'gra tylko przy największych skokach', pa: 'kupuje, gdy leci cały rynek' };
 const rodz = x => x.rodzaj || (x.lowca ? 'lowca' : 'posrednik');
 const KWOTA_KR = q => q < 1000 ? q + ' zł' : q / 1000 + ' tys.';
 // warunki próby: zysk, zysk także bez najlepszej monety i co najmniej 60% dni na plusie
@@ -561,6 +572,7 @@ const JAK = {
   trend: v => `Raz dziennie sprawdza, czy BTC i ETH rosną, czy spadają, i gra w tę stronę. Teraz: ${kierTxt(v)}.`,
   duet: v => `Dwa boty na jednym koncie: szybki łowca i trend. „Po połowie” daje każdemu pół pieniędzy, „na całość” daje każdemu wszystko, więc i zysk, i strata mogą być większe. Trend teraz: ${kierTxt(v)}.`,
   btc: v => v.raty?.w ? `Kupuje bitcoina w 20 ratach, najwyżej jedną na tydzień i tylko wtedy, gdy kosztuje mniej, niż średnio zapłacili za niego wszyscy. Kupionych rat: ${v.raty.n}. Gdy trend się odwróci, dokłada resztę, a sprzedaje, gdy trend znów się złamie.` : 'Czeka, aż bitcoin odwróci trend w górę, i wtedy kupuje za wszystko. Sprzedaje, gdy trend się złamie. To porównanie dla bota „BTC w dołku”.',
+  panika: v => `Czeka, aż w jedną dobę co czwarta z 40 największych monet spadnie o ponad 15%. Wtedy kupuje po równo 10 największych i sprzedaje je po 48 godzinach. Zdarza się to średnio 6–7 razy w roku, więc przez większość czasu nic nie robi.`,
   oderw: v => `Pilnuje ${v.czeka ? odm(v.czeka, 'monety', 'monet', 'monet') : 'wszystkich płynnych monet'} na giełdzie Kraken. Gdy cena którejś nagle odskoczy w kilka minut dużo dalej niż zwykle, gra na jej powrót: po spadku na wzrost, po wystrzale na spadek. Wychodzi po odbiciu, najpóźniej po godzinie. Najwyżej 5 monet naraz.${v.otwarte?.length ? ` Teraz gra: ${v.otwarte.map(([m, z]) => esc(m) + (z > 0 ? ' na wzrost' : ' na spadek')).join(', ')}.` : ''}`,
   kraken: v => `Gra tak jak Duet, ale liczy prawdziwe ceny i opłaty giełdy Kraken, na której dałoby się to robić naprawdę. „Po połowie” daje łowcy i trendowi po pół pieniędzy, „na całość” każdemu wszystko. Trend teraz: ${kierTxt(v)}.`,
 };
@@ -605,6 +617,7 @@ function renderInfo() {
     <div class="card"><h3>Zasady kupna i sprzedaży</h3><div class="rules">
       ${rule('r-buy', 'up', 'KUP', 'Bitcoin nad rosnącą średnią 200-dniową, na rynek dopływają dolary (stablecoinów jest więcej niż 30 dni temu), a moneta z 20 największych (także sam BTC) jest nad swoją średnią 200-dniową i przebija najwyższy poziom z 50 dni. Wiadomość przychodzi od razu.')}
       ${rule('r-buy', 'down', 'BTC: kupuj ratami', 'Tylko dla bitcoina w trendzie spadkowym: gdy kosztuje mniej, niż średnio zapłacili za niego wszyscy posiadacze. Najwyżej jedna rata na tydzień, 1/20 kwoty.')}
+      ${rule('r-buy', 'clock', 'Panika: kup dziś, sprzedaj pojutrze', 'Gdy w jedną dobę co czwarta z 40 największych monet spadnie o ponad 15%. Kupujesz 10 największych po równo na Revolut X i sprzedajesz po 48 godzinach. Napiszę w obu momentach.')}
       ${rule('r-warn', 'alert', 'OBSERWUJ', 'Mniejsza moneta wybija albo jest tego blisko. Tylko do obserwacji: w teście od 2024 takie zakupy traciły.')}
       ${rule('r-buy', 'check', 'TRZYMAJ', 'Trend trwa. Stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× dzienna zmienność (ATR). Stop startowy: zakup minus 2,5× ATR.')}
       ${rule('r-warn', 'alert', 'UWAGA', 'Cena jest mniej niż 3% nad stopem albo chwilowo pod nim. Liczy się zamknięcie dnia (01:00) – nie sprzedawaj w panice w ciągu dnia.')}

@@ -79,6 +79,7 @@ http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'GET' && p === '/doplyw') return doplyw().then(d => odp(200, d || { brak: true }));
   if (req.method === 'GET' && p === '/dolek') return dolek().then(d => odp(200, d || { brak: true }));
+  if (req.method === 'GET' && p === '/panika') return odp(200, stan.panika || { brak: true });
   if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), whatsapp, ostatnio, zegar: przesuniecie() });
   if (req.method === 'GET' && p === '/pozycje') return odp(200, pozycje);
   if (req.method === 'GET' && p.startsWith('/nagranie')) { // publiczne ceny z giełdy, do testowania pomysłów

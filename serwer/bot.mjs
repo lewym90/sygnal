@@ -10,6 +10,9 @@ import { instrumenty, ceny as cenyKraken, ksiega as ksiegaKraken, OPLATY_KRAKEN,
 import { Oderwania, nowyOder, wartoscOder } from './bot-oder.mjs';
 import { dolek } from './dolek.mjs';
 import { doplyw } from './doplyw.mjs';
+import { panika } from './panika.mjs';
+import { nowyPanika, zamiarP, krokPanika } from './bot-panika.mjs';
+import { COINS } from '../coins.js';
 import { nowyBtc, trendBtc, zamiar, krokBtc } from './bot-btc.mjs';
 import { Szybki, nowySzybki, nowyTrend, nowyDuet, stawka, duetUstaw, DUZE, M5, kierunek, trendCena, trendUstaw } from './bot-szybki.mjs';
 
@@ -18,7 +21,7 @@ const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
 fs.mkdirSync(DANE, { recursive: true });
 const PLIK = path.join(DANE, 'bot.json');
 const KAPITAL_PLN = 500, KWOTY = [500, 1000, 2000, 5000, 20000], CO_MS = 4000, GODZ_RAPORTU = 21, TYDZIEN = 7 * 864e5;
-const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', e10s: 'Euro, częściej (surowo)', e20s: 'Euro, ostrożniej (surowo)', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki łowca, 2 naraz', s1: 'Szybki łowca, całość', tr: 'Trend BTC i ETH', dp: 'Duet, po połowie', dc: 'Duet, na całość', kp: 'Duet Kraken, po połowie', kc: 'Duet Kraken, na całość', bd: 'BTC w dołku', bs: 'BTC na sygnał', ko: 'Łowca Kraken, częściej', kg: 'Łowca Kraken, ostrożniej' };
+const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', e10s: 'Euro, częściej (surowo)', e20s: 'Euro, ostrożniej (surowo)', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki łowca, 2 naraz', s1: 'Szybki łowca, całość', tr: 'Trend BTC i ETH', dp: 'Duet, po połowie', dc: 'Duet, na całość', kp: 'Duet Kraken, po połowie', kc: 'Duet Kraken, na całość', bd: 'BTC w dołku', bs: 'BTC na sygnał', ko: 'Łowca Kraken, częściej', kg: 'Łowca Kraken, ostrożniej', pa: 'Panika, 2 dni' };
 const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
 const spij = ms => new Promise(r => setTimeout(r, ms));
 const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; e.czekaj = +r.headers.get('retry-after') || 0; throw e; } return r.json(); };
@@ -54,7 +57,7 @@ const naStart = blad => { try { const W = path.join(DANE, 'bot-widok.json'); fs.
 const opis = e => e.message + (e.cause?.code ? ' (' + e.cause.code + ')' : '');
 let stan = null; try { stan = JSON.parse(fs.readFileSync(PLIK, 'utf8')); } catch {}
 // nowa seria: wszystkie boty i kwoty startują od zera w tej samej chwili (stary wynik zostaje w pliku)
-const SERIA = 5;
+const SERIA = 6;
 if (stan && stan.seria !== SERIA) { try { fs.writeFileSync(path.join(DANE, `bot-seria${stan.seria || 1}.json`), JSON.stringify(stan)); } catch (e) { console.warn('archiwum:', e.message); } stan = null; }
 const nowy = !stan;
 if (nowy) naStart(null);
@@ -71,6 +74,7 @@ while (!stan) {
     for (const [id, c] of [['dp', 0.5], ['dc', 1]]) dodaj('duet', id, 'USD', (i, z) => nowyDuet(i, c, z, t));
     for (const [id, c] of [['kp', 0.5], ['kc', 1]]) dodaj('kraken', id, 'USD', (i, z) => nowyDuet(i, c, z, t));
     for (const [id, K] of [['ko', 12], ['kg', 16]]) dodaj('oderw', id, 'USD', (i, z) => nowyOder(i, K, z, t));
+    dodaj('panika', 'pa', 'USD', (i, z) => nowyPanika(i, z, t));
     for (const [id, d] of [['bd', true], ['bs', false]]) dodaj('btc', id, 'USD', (i, z) => nowyBtc(i, d, z, t));
     stan = { seria: SERIA, start: t, kurs: k, boty, przerwy: [], tygodnie: [], raport: null };
   } catch (e) { console.warn('start:', opis(e)); naStart(opis(e)); await spij(15000); }
@@ -151,11 +155,17 @@ async function trendDnia() {
   const z = (await pobierz(BN + 'klines?symbol=BTCUSDT&interval=1d&limit=1000')).filter(x => x[6] < Date.now()); if (z.at(-1)[0] !== (d - 1) * 864e5) return trB;
   return trB = trendBtc(z.map(x => +x[4]), d);
 }
+const NA_RX = new Set(COINS.map(c => c[0]));
 async function botyBtc(pary) {
   const p = pary['BTC/USD']; if (!p || p.duch) return;
   const [tr, d, dop] = await Promise.all([trendDnia(), dolek(), doplyw()]), dane = { t: Date.now(), cena: p.ask, tr, srednia: d?.srednia || 0, dop: dop?.ok };
   let k = null; if (B.btc.some(v => zamiar(v, dane))) k = silnik.ksiega['BTC/USD'] || await ksiegaRx('BTC/USD');
   for (const v of B.btc) krokBtc(silnik, v, dane, k);
+  // panika całego rynku: raz na kilka minut sprawdzamy, ile dużych monet leci naraz
+  const pan = await panika(NA_RX), t = Date.now(), par = new Set(B.panika.flatMap(v => zamiarP(v, pan, pary, t)?.pary || [])), ks = {};
+  for (const x of par) try { ks[x] = await ksiegaRx(x); } catch (e) { console.warn('księga', x, e.message); }
+  if (par.size && Object.keys(ks).length < par.size / 2) return; // za mało ksiąg: spróbuje za chwilę
+  for (const v of B.panika) krokPanika(silnik, v, pan, pary, Date.now(), ks);
 }
 async function dobowe(ref) {
   const lista = [...B.trend, ...B.duet], d = Math.floor(Date.now() / 864e5); if (lista.every(v => v.dzienSygn === d)) return; const x = await stawkiDnia(); if (x?.d !== d) return;
@@ -252,7 +262,7 @@ async function raporty() {
   await wyslij(`🤖 Boty na niby, dzień ${dzien}\nTyle miałbyś teraz, wpłacając 500 zł do jednego bota:\n\n${lista(v => `${NAZWY[v.id]}: ${zl(masz(v))} (dziś ${zn((wartosc(v) - v.dzien.od) * kurs(v))})`)}\n\nInne kwoty są w aplikacji.`);
 }
 
-if (nowy) await wyslij(`🤖 Boty wystartowały od zera\nWszystkie i na wszystkich kwotach (500 zł, 1, 2, 5 i 20 tys.) ruszyły w tej samej chwili. Doszły dwa nowe: „Łowca Kraken, częściej” i „Łowca Kraken, ostrożniej”. Pilnują kilkudziesięciu monet naraz i grają przeciw nagłym skokom ceny, w górę i w dół.\nPieniądze są wirtualne, ceny prawdziwe. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00, a podsumowanie co tydzień. Boty grają bez końca.`);
+if (nowy) await wyslij(`🤖 Boty wystartowały od zera\nWszystkie i na wszystkich kwotach (500 zł, 1, 2, 5 i 20 tys.) ruszyły w tej samej chwili. Doszedł nowy: „Panika, 2 dni”. Kupuje 10 największych monet, gdy leci cały rynek naraz, i sprzedaje je po 48 godzinach.\nPieniądze są wirtualne, ceny prawdziwe. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00, a podsumowanie co tydzień. Boty grają bez końca.`);
 petlaKraken(); petlaOder();
 let nrPunktu = 0, bledy = 0, zapis = 0, punkt = widoczne[0].punkty.at(-1)[0], ok = Date.now();
 for (;;) {

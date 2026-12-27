@@ -5,6 +5,7 @@ import { COINS as COINS0 } from '../coins.js';
 import { doplyw } from './doplyw.mjs';
 import { dolek, RAT, CO_DNI } from './dolek.mjs';
 import { trendBtc } from './bot-btc.mjs';
+import { panika, PANIKA } from './panika.mjs';
 // lista monet odświeżana co tydzień na GitHubie; serwer pobiera ją raz na dobę
 let COINS = COINS0, coinsAt = 0;
 async function refreshCoins() {
@@ -144,6 +145,16 @@ export async function check(positions, state, { full = true } = {}) {
       out('buy', `BTC w strefie dołka: rata ${rata.n + 1} z ${RAT}`, `Bitcoin kosztuje ${pln(cBtc)}, czyli mniej, niż średnio zapłacili za niego wszyscy (${pln(dol.srednia)}).\nKup za *1/${RAT} kwoty*, którą przeznaczasz na BTC. Następna rata najwcześniej za tydzień.\nTo nie znaczy, że spadek się skończył: może być jeszcze dużo taniej, dlatego kupuj w ratach i tylko za pieniądze, których długo nie ruszysz.\nRaty nie zapisuj przez „Kupiłem”. Napiszę osobno, kiedy ją sprzedać.`);
     }
     seen.add('dolek');
+    // panika całego rynku: kup dziś, sprzedaj pojutrze (niezależnie od trendu)
+    const pan = await panika(new Set(COINS.map(c => c[0]))), kiedyPL = t => new Date(t).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+    if (state.panika && Date.now() >= state.panika.doo && pan) {
+      const z = state.panika.monety.filter(([s]) => pan.ceny[s]).map(([s, c]) => pan.ceny[s] / c - 1), sr = z.length ? z.reduce((a, x) => a + x, 0) / z.length : null;
+      out('sell', 'SPRZEDAJ monety kupione w panice', `Minęły 2 dni.${sr === null ? '' : ` Te monety są średnio ${pc(sr)} od mojej wiadomości o kupnie.`}\nSprzedaj: ${state.panika.monety.map(([s]) => s).join(', ')}.`); delete state.panika;
+    } else if (!state.panika && pan?.jest && pan.monety.length >= 5) {
+      const doo = Date.now() + PANIKA.trzymaj; state.panika = { t: Date.now(), doo, monety: pan.monety.map(x => [x.s, x.cena]) };
+      out('buy', 'PANIKA: kup dziś, sprzedaj pojutrze', `W ostatnią dobę ${Math.round(pan.udzial * 100)}% dużych monet spadło o ponad 15%. Po takich chwilach rynek zwykle odbija.\n*Kup po równo na Revolut X:* ${pan.monety.map(x => x.s).join(', ')}.\n*Sprzedaj:* ${kiedyPL(doo)}. Napiszę wtedy.\nOd 2023 roku zdarzyło się to 26 razy: średnio +2,9%, 19 razy na plusie, najgorzej −7%. Wcześniej zdarzało się i −15%, więc nie stawiaj wszystkiego.\nW zwykłym Revolucie prowizja zjadłaby cały zysk. Nie zapisuj tego przez „Kupiłem”.`);
+    }
+    seen.add('panika');
     const first = !('regime' in state);
     send('regime', String(reg.now), 'market', reg.now ? 'Rynek odwrócił się w górę' : reg.trend ? 'Wstrzymuję sygnały KUP' : 'Rynek w trendzie spadkowym',
       reg.now ? 'Bitcoin jest nad rosnącą średnią 200-dniową, a na rynek dopływają dolary. Sygnały KUP są aktywne.' : reg.trend ? 'Trend Bitcoina jest wzrostowy, ale z rynku krypto odpływają dolary (stablecoiny z 30 dni na minusie). Nie otwieraj nowych pozycji, dam znać, gdy się odwróci.' : 'Bitcoin jest pod średnią 200-dniową albo ta średnia spada. Nie otwieraj nowych pozycji, czekam na odwrócenie.');
