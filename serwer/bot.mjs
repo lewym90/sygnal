@@ -6,14 +6,14 @@ import path from 'node:path';
 import { Silnik, nowyWariant, podsumuj, dzienPL } from './bot-silnik.mjs';
 import { Nagranie } from './nagranie.mjs';
 import { Lowca, nowyLowca, zakres } from './bot-lowca.mjs';
-import { Szybki, nowySzybki, nowyTrend, DUZE, M5, kierunek, trendCena, trendUstaw } from './bot-szybki.mjs';
+import { Szybki, nowySzybki, nowyTrend, nowyDuet, stawka, duetUstaw, DUZE, M5, kierunek, trendCena, trendUstaw } from './bot-szybki.mjs';
 
 const DANE = process.env.SYGNAL_DANE || './dane';
 const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
 fs.mkdirSync(DANE, { recursive: true });
 const PLIK = path.join(DANE, 'bot.json');
 const KAPITAL_PLN = 500, CO_MS = 4000, GODZ_RAPORTU = 21, DNI_PROBY = 7, DNI_LOWCY = 30;
-const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki, 2 naraz', s1: 'Szybki, całość', tr: 'BTC i ETH, w obie strony' };
+const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki, 2 naraz', s1: 'Szybki, całość', tr: 'BTC i ETH, w obie strony', dp: 'Duet, po połowie', dc: 'Duet, na całość' };
 const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
 const spij = ms => new Promise(r => setTimeout(r, ms));
 const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; e.czekaj = +r.headers.get('retry-after') || 0; throw e; } return r.json(); };
@@ -84,11 +84,13 @@ silnik.w.push(...stan.wieksze);
 const rzadko = p => { const n = Math.ceil(p.length / 300); return n < 2 ? p : p.filter((_, i) => i % n === 0 || i === p.length - 1); };
 stan.lowcy ??= [['l5', 5, 20e6], ['l4', 4, 5e6]].map(([id, K, o]) => nowyLowca(id, K, o, KAPITAL_PLN / stan.kurs.USD, stan.start));
 const lowca = new Lowca(silnik, stan.lowcy), szybcy = stan.szybcy ??= [['s2', 2], ['s1', 1]].map(([id, m]) => nowySzybki(id, m, KAPITAL_PLN / stan.kurs.USD, stan.start)),
-  trend = stan.trend ??= nowyTrend('tr', KAPITAL_PLN / stan.kurs.USD, stan.start), szybki = new Szybki(silnik, szybcy), wszystkie = [...stan.warianty, ...stan.lowcy, ...szybcy, trend], widoczne = [...wszystkie, ...stan.wieksze];
+  trend = stan.trend ??= nowyTrend('tr', KAPITAL_PLN / stan.kurs.USD, stan.start),
+  duety = stan.duety ??= [['dp', 0.5], ['dc', 1]].map(([id, c]) => nowyDuet(id, c, KAPITAL_PLN / stan.kurs.USD, Date.now())),
+  szybki = new Szybki(silnik, [...szybcy, ...duety]), wszystkie = [...stan.warianty, ...stan.lowcy, ...szybcy, trend, ...duety], widoczne = [...wszystkie, ...stan.wieksze];
 const zapisz = () => {
   const widok = { start: stan.start, kapital: KAPITAL_PLN, dniProby: DNI_PROBY, czas: ost.czas, blad: ost.blad, dniLowcy: DNI_LOWCY, zegar: przesuniecie(), kwoty: [KAPITAL_PLN, ...KWOTY], warianty: widoczne.map(v => {
     const k = stan.kurs[v.waluta], w = silnik.wartosc(v), p = podsumuj(v, w);
-    return { id: v.id, baza: v.id.split('@')[0], nazwa: NAZWY[v.id.split('@')[0]], kapital: Math.round(v.kapital * k), lowca: !!v.K, rodzaj: v.fut ? 'trend' : v.miejsca ? 'szybki' : v.K ? 'lowca' : 'posrednik', kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), czeka: v.K ? lowca.czeka(v) : v.miejsca ? Object.keys(szybki.poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
+    return { id: v.id, baza: v.id.split('@')[0], nazwa: NAZWY[v.id.split('@')[0]], kapital: Math.round(v.kapital * k), lowca: !!v.K, rodzaj: v.czesc ? 'duet' : v.fut ? 'trend' : v.miejsca ? 'szybki' : v.K ? 'lowca' : 'posrednik', kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), czeka: v.K ? lowca.czeka(v) : v.miejsca ? Object.keys(szybki.poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
       najlepsza: p.najlepsza && [p.najlepsza[0], p.najlepsza[1] * k], najgorsza: p.najgorsza && [p.najgorsza[0], p.najgorsza[1] * k], kupna: v.kupna, sprzedaze: v.sprzedaze, awaryjne: v.awaryjne, obrot: v.obrot * k,
       dolek: v.dolek, wMonetach: p.wMonetach, pauza: !!v.stopDnia, monety: v.prog && !v.id.includes('@') ? Object.entries(v.monety).map(([m, x]) => [m, +(x.wynik * k).toFixed(2), x.n]).sort((a, b) => b[1] - a[1]) : undefined, dni: v.dni.slice(-30), punkty: rzadko(v.punkty).map(([t, x]) => [t, +(x * k).toFixed(2)]), ostatnie: v.ostatnie.slice(-12).reverse().map(([t, m, r, c, kw, z]) => [t, m, r, c, kw * k, z * k]) };
   }) };
@@ -132,9 +134,11 @@ async function piecMinut(usdc) {
 // raz na dobę (po zamknięciu dnia, 1:00) kierunek BTC i ETH
 let trTrwa = 0;
 async function dobowe(ref) {
-  const d = Math.floor(Date.now() / 864e5); if (trend.dzienSygn === d || Date.now() - trTrwa < 60e3) return; trTrwa = Date.now();
-  const k = {}; for (const s of ['BTC', 'ETH']) { const z = (await pobierz(BN + `klines?symbol=${s}USDT&interval=1d&limit=70`)).filter(x => x[6] < Date.now()); if (z.at(-1)[0] !== (d - 1) * 864e5) return; k[s] = kierunek(z.map(x => +x[4])); if (k[s] == null) return; }
-  trendUstaw(trend, k, ref, Date.now(), (v, r) => silnik.zapisz(v, r)); trend.dzienSygn = d;
+  const d = Math.floor(Date.now() / 864e5); if ([trend, ...duety].every(v => v.dzienSygn === d) || Date.now() - trTrwa < 60e3) return; trTrwa = Date.now();
+  const k = {}, st = {}; for (const s of ['BTC', 'ETH']) { const z = (await pobierz(BN + `klines?symbol=${s}USDT&interval=1d&limit=130`)).filter(x => x[6] < Date.now()); if (z.at(-1)[0] !== (d - 1) * 864e5) return; const c = z.map(x => +x[4]); k[s] = kierunek(c.slice(-70)); st[s] = stawka(c); if (k[s] == null || st[s] == null) return; }
+  const z = (v, r) => silnik.zapisz(v, r), t = Date.now();
+  if (trend.dzienSygn !== d) { trendUstaw(trend, k, ref, t, z); trend.dzienSygn = d; }
+  for (const v of duety) if (v.dzienSygn !== d) { duetUstaw(v, st, ref, silnik.wartosc(v), t, z); v.dzienSygn = d; }
 }
 async function migawka() {
   if (Date.now() - konf > 12 * 3600e3) { try { await konfiguracja(); } catch (e) { if (!konf) throw e; konf = Date.now() - 11 * 3600e3; } }
@@ -152,7 +156,7 @@ async function migawka() {
   if (Math.max(...trans.map(x => x.t)) > Date.now() + 10000) { await synchronizuj(); throw new Error('zły zegar serwera'); }
   nagranie.dodaj(t, pary, ref, B.EURUSDT / usdc, trans);
   silnik.krok({ t, pary, ref, eurusd: B.EURUSDT / usdc }, trans);
-  lowca.krok(pary, t); szybki.krok(pary, t); trendCena(trend, ref, t); piecMinut(usdc).catch(e => console.warn('szybki:', e.message)); dobowe(ref).catch(e => console.warn('trend:', e.message)); godzinowe(usdc).catch(e => console.warn('łowca:', e.message));
+  lowca.krok(pary, t); for (const v of duety) trendCena(v, ref, t); szybki.krok(pary, t); trendCena(trend, ref, t); piecMinut(usdc).catch(e => console.warn('szybki:', e.message)); dobowe(ref).catch(e => console.warn('trend:', e.message)); godzinowe(usdc).catch(e => console.warn('łowca:', e.message));
 }
 
 const wiersze = f => wszystkie.map(v => `${NAZWY[v.id]}: ${f(v)}`).join('\n');
@@ -162,7 +166,7 @@ async function raporty() {
   for (const v of stan.warianty) if (v.alarm) { v.alarm = null; await wyslij(`🤖 Bot (na niby)\n${NAZWY[v.id]}: strata 5% w jeden dzień. Hamulec zadziałał, dziś już nic nie kupuje.`); }
   if (g < GODZ_RAPORTU || stan.raport === d || !silnik.poprz) return;
   stan.raport = d; const dzien = Math.max(1, Math.round((t - stan.start - stal(stan)) / 864e5));
-  await wyslij(`🤖 Boty na niby, dzień ${dzien}\n(każdy zaczął z 500 zł, „duże monety” 26 grudnia)\n\n${wiersze(v => `${zn(wynikZl(v))} (${(podsumuj(v, silnik.wartosc(v)).pct * 100).toFixed(1).replace('.', ',')}%) łącznie, dziś ${zn((silnik.wartosc(v) - v.dzien.od) * stan.kurs[v.waluta])}`)}\n\nPośrednik na większych kwotach:\n${stan.warianty.map(v => `${NAZWY[v.id]}: ` + stan.wieksze.filter(x => x.id.startsWith(v.id + '@')).map(x => `${+x.id.split('@')[1] / 1000} tys. ${zn(wynikZl(x))}`).join(', ')).join('\n')}`);
+  await wyslij(`🤖 Boty na niby, dzień ${dzien}\n(każdy zaczął z 500 zł; „duże monety” i Duet dołączyły później)\n\n${wiersze(v => `${zn(wynikZl(v))} (${(podsumuj(v, silnik.wartosc(v)).pct * 100).toFixed(1).replace('.', ',')}%) łącznie, dziś ${zn((silnik.wartosc(v) - v.dzien.od) * stan.kurs[v.waluta])}`)}\n\nPośrednik na większych kwotach:\n${stan.warianty.map(v => `${NAZWY[v.id]}: ` + stan.wieksze.filter(x => x.id.startsWith(v.id + '@')).map(x => `${+x.id.split('@')[1] / 1000} tys. ${zn(wynikZl(x))}`).join(', ')).join('\n')}`);
   const oceniane = stan.warianty.filter(v => !v.werdykt && t - v.start - stal(v) > DNI_PROBY * 864e5 - 6 * 3600e3);
   if (oceniane.length) {
     for (const v of oceniane) v.werdykt = true;
@@ -171,7 +175,7 @@ async function raporty() {
       : `🤖 Koniec tygodnia próby\nWarunków (zysk, zysk także bez najlepszej monety, większość dni na plusie) nie spełnił żaden z: ${oceniane.map(v => NAZWY[v.id]).join(', ')}. Nie wkładaj w to prawdziwych pieniędzy.`);
   }  if (!stan.werdyktLowcy && t - stan.lowcy[0].start - stal(stan.lowcy[0]) > DNI_LOWCY * 864e5 - 6 * 3600e3) {
     stan.werdyktLowcy = true;
-    await wyslij(`🤖 Koniec miesiąca próby łowców i trendu\n${[...stan.lowcy, ...szybcy, trend].map(v => { const p = podsumuj(v, silnik.wartosc(v)); return `${NAZWY[v.id]}: ${zn(wynikZl(v))}, bez najlepszej monety ${zn(p.bezNajlepszej * stan.kurs.USD)}, kupna: ${v.kupna}`; }).join('\n')}\nNapisz do Claude, ocenicie to razem.`);
+    await wyslij(`🤖 Koniec miesiąca próby łowców, trendu i Duetu\n${[...stan.lowcy, ...szybcy, trend, ...duety].map(v => { const p = podsumuj(v, silnik.wartosc(v)); return `${NAZWY[v.id]}: ${zn(wynikZl(v))}, bez najlepszej monety ${zn(p.bezNajlepszej * stan.kurs.USD)}, kupna: ${v.kupna}`; }).join('\n')}\nNapisz do Claude, ocenicie to razem.`);
   }
 
 }

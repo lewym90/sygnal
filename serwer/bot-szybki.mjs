@@ -6,6 +6,9 @@ export const M5 = 300e3, K = 8, CEL = 0.3, SWIEC = 12, PROW_FUT = 0.0006, FUNDIN
 export const nowySzybki = (id, miejsca, kapital, t) => ({ ...nowyWariant(id, 'USD', 0, kapital, t), miejsca });
 export const nowyTrend = (id, kapital, t) => ({ ...nowyWariant(id, 'USD', 0, kapital, t), fut: {}, dzienSygn: 0 });
 
+// Duet: szybki łowca i trend na jednym koncie. czesc = jaka część pieniędzy pracuje w każdym z nich (0,5 albo 1)
+export const nowyDuet = (id, czesc, kapital, t) => ({ ...nowyWariant(id, 'USD', 0, kapital, t), miejsca: 1, czesc, fut: {}, dzienSygn: 0 });
+
 function dzien(v, wart, t) {
   const d = dzienPL(t); if (v.dzien.d !== d) { v.dni.push({ d: v.dzien.d, r: wart / v.dzien.od - 1 }); v.dzien = { d, od: wart }; }
   v.szczyt = Math.max(v.szczyt, wart); v.dolek = Math.min(v.dolek, wart / v.szczyt - 1);
@@ -35,7 +38,7 @@ export class Szybki {
       for (const [k, x] of Object.entries(this.poziomy)) {
         if (Object.keys(v.poz).length >= v.miejsca) break;
         if (!pary[k] || v.poz[k] || v.ostKup?.[k] === b ) continue;
-        const kw = Math.min(wart / v.miejsca, v.gotowka, kupione(this.s, k, pary[k], x.cena)); if (!(kw > 1)) continue;
+        const kw = Math.min(wart * (v.czesc || 1) / v.miejsca, v.gotowka, kupione(this.s, k, pary[k], x.cena)); if (!(kw > 1)) continue;
         v.poz[k] = { ile: kw / x.cena, koszt: kw, od: t, swieca: b, cel: x.cena * (1 + CEL * x.d), ostCena: pary[k].bid };
         v.gotowka -= kw; v.kupna++; v.obrot += kw; (v.monety[k] ??= { wynik: 0, n: 0 }).n++; (v.ostKup ??= {})[k] = b; this.s.zapisz(v, [t, k, 'K', x.cena, kw, 0]);
       }
@@ -48,11 +51,24 @@ export const kierunek = z => z.length < 61 ? null : [14, 28, 60].reduce((a, L) =
 export function trendCena(v, ref, t) { // wycena na bieżąco
   for (const [s, p] of Object.entries(v.fut)) { const c = ref[s]; if (!(c > 0)) continue;
     const z = p.ile * (c - p.cena) - Math.max(0, p.ile * c) * FUNDING * Math.min(864e5, t - p.t) / (365 * 864e5); v.gotowka += z; (v.monety[s] ??= { wynik: 0, n: 0 }).wynik += z; p.cena = c; p.t = t; }
-  dzien(v, v.gotowka, t);
+  if (!v.miejsca) dzien(v, v.gotowka, t); // Duet rozlicza dzień razem z monetami łowcy
 }
 export function trendUstaw(v, kier, ref, t, zapisz) {
   for (const [s, w] of Object.entries(kier)) { const c = ref[s], p = v.fut[s] ??= { ile: 0, cena: c, t, w: 0 }, cel = w * 0.5 * v.gotowka / c, zm = Math.abs(cel - p.ile) * c;
     if (p.w === w && zm < 0.1 * v.gotowka) continue; // sam dryf ceny: bez zbędnych zleceń
     const m = v.monety[s] ??= { wynik: 0, n: 0 }; m.wynik -= zm * PROW_FUT; m.n++; v.gotowka -= zm * PROW_FUT; v.obrot += zm; if (cel > p.ile) v.kupna++; else v.sprzedaze++;
     p.ile = cel; p.w = w; p.cena = c; p.t = t; zapisz(v, [t, s, w > 0 ? 'W' : 'D', c, Math.abs(cel) * c, 0]); }
+}
+
+// Duet: stawka na monetę wg kierunku (20/60/120 dni) i zmienności: im spokojniejszy rynek, tym większa pozycja, najwyżej 2x
+export function stawka(z) {
+  if (z.length < 121) return null;
+  const c = z.at(-1), kier = [20, 60, 120].reduce((a, L) => a + Math.sign(c - z.at(-1 - L)), 0) / 3, r = z.slice(-61).map((x, i, a) => i ? x / a[i - 1] - 1 : 0).slice(1), m = r.reduce((a, x) => a + x, 0) / 60;
+  const zm = Math.sqrt(r.reduce((a, x) => a + (x - m) ** 2, 0) / 60 * 365); return zm > 0 ? Math.max(-2, Math.min(2, kier * 0.2 / zm)) : null;
+}
+export function duetUstaw(v, stawki, ref, wart, t, zapisz) {
+  for (const [s, w0] of Object.entries(stawki)) { const c = ref[s], p = v.fut[s] ??= { ile: 0, cena: c, t, w: 0 }, w = w0 * v.czesc / Math.SQRT2, cel = w * wart / c, zm = Math.abs(cel - p.ile) * c;
+    if (!(c > 0) || zm < 0.1 * Math.max(0.05 * wart, Math.abs(p.ile * c))) continue;
+    const m = v.monety[s] ??= { wynik: 0, n: 0 }; m.wynik -= zm * PROW_FUT; m.n++; v.gotowka -= zm * PROW_FUT; v.obrot += zm; if (cel > p.ile) v.kupna++; else v.sprzedaze++;
+    p.ile = cel; p.w = w; p.cena = c; p.t = t; zapisz(v, [t, s, cel >= 0 ? 'W' : 'D', c, Math.abs(cel) * c, 0]); }
 }
