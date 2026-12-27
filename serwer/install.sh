@@ -98,7 +98,7 @@ EOF
 # --- bot na próbę (osobna usługa, wirtualne pieniądze, bez kluczy do Revoluta) ---
 cat > /etc/systemd/system/sygnal-bot.service <<EOF
 [Unit]
-Description=Sygnał — bot na próbę (wirtualne 500 zł)
+Description=Sygnał — boty na próbę (wirtualne pieniądze)
 After=network-online.target goniec.service
 [Service]
 User=sygnal

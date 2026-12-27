@@ -50,9 +50,10 @@ export class Szybki {
 
 // kierunek −1..1 z zamknięć dziennych: cena wobec tej sprzed 14, 28 i 60 dni
 export const kierunek = z => z.length < 61 ? null : [14, 28, 60].reduce((a, L) => a + Math.sign(z.at(-1) - z.at(-1 - L)), 0) / 3;
-export function trendCena(v, ref, t) { // wycena na bieżąco
+// fund: prawdziwa opłata giełdy za trzymanie pozycji (na godzinę, płaci strona zgodna ze znakiem); bez niej zakładamy 5% rocznie od pozycji na wzrost
+export function trendCena(v, ref, t, fund) { // wycena na bieżąco
   for (const [s, p] of Object.entries(v.fut)) { const c = ref[s]; if (!(c > 0)) continue;
-    const z = p.ile * (c - p.cena) - Math.max(0, p.ile * c) * FUNDING * Math.min(864e5, t - p.t) / (365 * 864e5); v.gotowka += z; (v.monety[s] ??= { wynik: 0, n: 0 }).wynik += z; p.cena = c; p.t = t; }
+    const dt = Math.max(0, Math.min(864e5, t - p.t)), z = p.ile * (c - p.cena) - (fund ? p.ile * c * (fund[s] || 0) * dt / 36e5 : Math.max(0, p.ile * c) * FUNDING * dt / (365 * 864e5)); v.gotowka += z; (v.monety[s] ??= { wynik: 0, n: 0 }).wynik += z; p.cena = c; p.t = t; }
   if (!v.miejsca) dzien(v, v.gotowka, t); // Duet rozlicza dzień razem z monetami łowcy
 }
 export function trendUstaw(v, kier, ref, t, zapisz) {
@@ -68,9 +69,14 @@ export function stawka(z) {
   const c = z.at(-1), kier = [20, 60, 120].reduce((a, L) => a + Math.sign(c - z.at(-1 - L)), 0) / 3, r = z.slice(-61).map((x, i, a) => i ? x / a[i - 1] - 1 : 0).slice(1), m = r.reduce((a, x) => a + x, 0) / 60;
   const zm = Math.sqrt(r.reduce((a, x) => a + (x - m) ** 2, 0) / 60 * 365); return zm > 0 ? Math.max(-2, Math.min(2, kier * 0.2 / zm)) : null;
 }
-export function duetUstaw(v, stawki, ref, wart, t, zapisz) {
-  for (const [s, w0] of Object.entries(stawki)) { const c = ref[s], p = v.fut[s] ??= { ile: 0, cena: c, t, w: 0 }, w = w0 * v.czesc / Math.SQRT2, cel = w * wart / c, zm = Math.abs(cel - p.ile) * c;
-    if (!(c > 0) || zm < 0.1 * Math.max(0.05 * wart, Math.abs(p.ile * c))) continue;
-    const m = v.monety[s] ??= { wynik: 0, n: 0 }; m.wynik -= zm * PROW_FUT; m.n++; v.gotowka -= zm * PROW_FUT; v.obrot += zm; if (cel > p.ile) v.kupna++; else v.sprzedaze++;
+// g (prawdziwa giełda kontraktów): { prow, loty, ksiega } = opłata, dozwolona dokładność wielkości i księga, po której wchodzi zlecenie
+export function duetUstaw(v, stawki, ref, wart, t, zapisz, g) {
+  for (const [s, w0] of Object.entries(stawki)) { const c = ref[s], p = v.fut[s] ??= { ile: 0, cena: c, t, w: 0 }, w1 = w0 * v.czesc / Math.SQRT2, m0 = g ? 10 ** g.loty[s + '/USD'] : 0, cel = g ? Math.trunc(w1 * wart / c * m0 + Math.sign(w1) * 1e-6) / m0 : w1 * wart / c, w = g ? cel * c / wart : w1, zm = Math.abs(cel - p.ile) * c;
+    if (!(c > 0) || zm === 0 || zm < 0.1 * Math.max(0.05 * wart, Math.abs(p.ile * c))) continue;
+    // koszt wejścia: opłata, a na prawdziwej giełdzie też różnica między ceną z księgi a wyceną
+    let koszt = zm * (g ? g.prow : PROW_FUT); if (g) { const d = cel - p.ile, sr = sredniaZKsiegi(d > 0 ? g.ksiega[s].asks : g.ksiega[s].bids, Math.abs(d)); if (!(sr > 0)) continue; koszt += d * (sr - c); }
+    const m = v.monety[s] ??= { wynik: 0, n: 0 }; m.wynik -= koszt; m.n++; v.gotowka -= koszt; v.obrot += zm; if (cel > p.ile) v.kupna++; else v.sprzedaze++;
     p.ile = cel; p.w = w; p.cena = c; p.t = t; zapisz(v, [t, s, cel >= 0 ? 'W' : 'D', c, Math.abs(cel) * c, 0]); }
 }
+// średnia cena, po jakiej duże zlecenie przejdzie przez księgę; null, gdy księga za płytka
+export function sredniaZKsiegi(poziomy, ile) { let z = ile, w = 0; for (const [c, q] of poziomy) { const x = Math.min(q, z); w += x * c; z -= x; if (z <= ile * 1e-9) return w / ile; } return null; }

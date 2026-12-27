@@ -4,7 +4,8 @@ export const USTAW = {
   opoznienie: 1000,      // ms, zanim zlecenie realnie znajdzie się w księdze
   udzial: 0.3,           // zakładamy, że łapiemy tylko 30% każdej transakcji
   naMonete: 0.12,        // najwyżej 12% kapitału w jednej monecie
-  prowizjaRynek: 0.0009, // zlecenia natychmiastowe (awaryjne wyjście); oczekujące: 0%
+  prowizjaRynek: 0.0009, // zlecenia natychmiastowe (awaryjne wyjście)
+  prowizjaLimit: 0,      // zlecenia oczekujące: na Revolut X 0%
   stopMonety: 0.03, maksGodzin: 6, znizkaPoGodz: 1,
   stopDnia: 0.05,        // strata 5% w dniu = koniec kupowania do jutra
   minObrot: 50000, maksSpread: 0.03, maksRozjazd: 0.03,
@@ -17,6 +18,8 @@ const zUK = (p, c) => { if (!p.uk) return false; const bl = a => Math.min(Math.a
 // ---------- ile giełda naprawdę przyjmie (łowcy i Duet) ----------
 // s.ksiega[para] = { asks: [[cena, ile]...], bids: [...] }: 5 najlepszych poziomów z Revolut X, pobrane tuż przed decyzją
 const ZAPAS = 500; // $: gdy księgi nie udało się pobrać
+// najmniejsza wielkość zlecenia na giełdzie (s.loty[para] = liczba miejsc po przecinku); bez wpisu nie zaokrąglamy
+const wDol = (s, k, ile) => { const m = s.loty?.[k]; return m == null ? ile : Math.floor(ile * 10 ** m + 1e-6) / 10 ** m; };
 const DOLEW = 0.3; // kolejne porcje tego samego zlecenia: zakładamy, że odnowiło się 30% ofert
 const druk = (s, k, f) => (s.nowe || []).reduce((a, x) => a + (x.para === k && f(x.cena) ? x.cena * x.ile : 0), 0) * s.u.udzial;
 // zlecenie kupna czeka po `cena`: liczy się tylko, gdy cały rynek (Binance) spadł do tej ceny albo ktoś na Revolut X naprawdę po niej handlował
@@ -33,19 +36,20 @@ function sprzedane(s, k, p, cel) {
 }
 // kupno (albo dokupienie reszty tego samego zlecenia); chce = docelowa kwota pozycji
 export function kup(s, v, k, p, cena, chce, t, nowa) {
-  const poz = v.poz[k], moze = kupione(s, k, p, cena) * (poz ? DOLEW : 1), kw = Math.min(chce - (poz?.koszt || 0), v.gotowka, moze); if (!(kw > Math.max(0.3, poz ? chce * 0.01 : 0))) return false;
-  const q = v.poz[k] ??= { ile: 0, koszt: 0, od: t, ostCena: p.bid, ...nowa }; q.ile += kw / cena; q.koszt += kw; v.gotowka -= kw; v.kupna++; v.obrot += kw; (v.monety[k] ??= { wynik: 0, n: 0 }).n++;
+  const poz = v.poz[k], f = 1 + s.u.prowizjaLimit, moze = kupione(s, k, p, cena) * (poz ? DOLEW : 1) * f; let kw = Math.min(chce - (poz?.koszt || 0), v.gotowka, moze); if (!(kw > Math.max(0.3, poz ? chce * 0.01 : 0))) return false;
+  const ile = wDol(s, k, kw / f / cena); if (!(ile > 0)) return false; kw = ile * cena * f; // koszt razem z opłatą
+  const q = v.poz[k] ??= { ile: 0, koszt: 0, od: t, ostCena: p.bid, ...nowa }; q.ile += ile; q.koszt += kw; v.gotowka -= kw; v.kupna++; v.obrot += kw; (v.monety[k] ??= { wynik: 0, n: 0 }).n++;
   s.zapisz(v, [t, k, 'K', cena, kw, 0]); return true;
 }
 // wyjście: po cenie celu (tyle, ile rynek weźmie) albo po czasie w dół księgi, po coraz gorszych cenach
 export function wyjdz(s, v, k, p, t, poCzasie) {
   const z = v.poz[k]; if (!p.duch) z.ostCena = p.bid;
   const kw = sprzedane(s, k, p, z.cel) * (z.czesciowo ? DOLEW : 1);
-  if (kw > 0.2) { const ile = Math.min(z.ile, kw / z.cel); z.czesciowo = true; s.sprzedaj(v, k, ile, z.cel, t, false); return; }
+  if (kw > 0.2) { const ile = kw / z.cel >= z.ile ? z.ile : wDol(s, k, kw / z.cel); if (!(ile > 0)) return; z.czesciowo = true; s.sprzedaj(v, k, ile, z.cel, t, false); return; }
   if (!poCzasie || p.duch) return;
   const b = s.ksiega?.[k]?.bids; let ile = 0, za = 0;
   if (b?.length) for (const [c, q] of b) { const x = Math.min(q, z.ile - ile); ile += x; za += x * c; if (ile >= z.ile * (1 - 1e-9)) break; } else { ile = Math.min(z.ile, ZAPAS / p.bid); za = ile * p.bid; }
-  if (ile > 0) s.sprzedaj(v, k, ile, za / ile, t, true);
+  const sr = za / ile; if (ile < z.ile * (1 - 1e-9)) ile = wDol(s, k, ile); if (ile > 0) s.sprzedaj(v, k, ile, sr, t, true);
 }
 // czy w tej chwili potrzebna jest księga (coś kupujemy albo z czegoś wychodzimy)
 export const czyWyjscie = (s, v, k, p, poCzasie) => poCzasie || sprzedane(s, k, p, v.poz[k].cel) > 0;
@@ -143,7 +147,7 @@ export class Silnik {
   sprzedaj(v, k, ile, cena, t, awar) {
     const p = v.poz[k]; if (!p) return;
     if ((p.ile - ile) * cena < 0.2) ile = p.ile;
-    const kw = ile * cena * (awar ? 1 - this.u.prowizjaRynek : 1), koszt = p.koszt * ile / p.ile, zysk = kw - koszt;
+    const kw = ile * cena * (1 - (awar ? this.u.prowizjaRynek : this.u.prowizjaLimit)), koszt = p.koszt * ile / p.ile, zysk = kw - koszt;
     p.ile -= ile; p.koszt -= koszt; if (p.ile <= 1e-12) delete v.poz[k];
     v.gotowka += kw; v.obrot += kw; if (awar) v.awaryjne++; else v.sprzedaze++;
     const m = v.monety[k] ??= { wynik: 0, n: 0 }; m.wynik += zysk; m.n++;
