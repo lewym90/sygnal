@@ -494,8 +494,8 @@ function slupki(v, od, teraz) {
   return { dni, lista: out };
 }
 function srednieCard(v, od, teraz) {
-  const h = (teraz - od) / GODZ, na = x => v.zysk / h * x;
-  const wiersz = (x, nazwa, odH, pelnyH) => `<tr><td>${nazwa}${h >= odH && h < pelnyH ? '<small>szacunek</small>' : ''}</td>${h < odH ? `<td colspan="2" class="mute">zobaczysz ${new Date(od + odH * GODZ).toLocaleString('pl-PL', { ...(odH >= 24 ? { day: 'numeric', month: 'long' } : {}), hour: '2-digit', minute: '2-digit' })}</td>`
+  const h = (teraz - od - (v.przerwa || 0)) / GODZ, na = x => v.zysk / h * x;
+  const wiersz = (x, nazwa, odH, pelnyH) => `<tr><td>${nazwa}${h >= odH && h < pelnyH ? '<small>szacunek</small>' : ''}</td>${h < odH ? `<td colspan="2" class="mute">zobaczysz ${new Date(od + (v.przerwa || 0) + odH * GODZ).toLocaleString('pl-PL', { ...(odH >= 24 ? { day: 'numeric', month: 'long' } : {}), hour: '2-digit', minute: '2-digit' })}</td>`
     : `<td class="num ${cls(Math.round(na(x) * 100))}"><b>${zl2(na(x))}</b></td><td class="num">${pct2(na(x) / v.kapital)}</td>`}</tr>`;
   const { dni, lista } = slupki(v, od, teraz), wid = lista.slice(dni ? -10 : -12), pelne = wid.filter(x => !x.trwa), plus = pelne.filter(x => x.r > 0.004).length, mx = Math.max(...wid.map(x => Math.abs(x.r)), 0.01);
   const kr = x0 => { const x = Math.abs(x0) < 0.05 ? 0 : x0; return (x > 0 ? '+' : '') + x.toLocaleString('pl-PL', { maximumFractionDigits: Math.abs(x) >= 10 ? 0 : 1 }); }, ruch = lista.some(x => Math.abs(x.r) > 0.004);
@@ -526,12 +526,12 @@ function renderBot() {
   const wez = (id, q) => { const x = b.warianty.find(y => y.id === id); return q === b.kapital ? x : x.rodzaj === 'posrednik' ? b.warianty.find(y => y.id === id + '@' + q) || x : naKwote(x, q); };
   const bazy = b.warianty.filter(x => !x.id.includes('@')), lista = bazy.map(x => wez(x.id, st.botK));
   st.botV = bazy.some(x => x.id === st.botV) ? st.botV : bazy[0].id;
-  const v = wez(st.botV, st.botK), dlugo = v.lowca || ['szybki', 'trend'].includes(v.rodzaj), ile = dlugo ? b.dniLowcy : b.dniProby, odT = Date.now() - (v.start || b.start), dz = Math.floor(odT / 864e5) + 1, po = odT > ile * 864e5, godz = t => new Date(t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }), kto = m => esc(m[0]) + ' ' + zl2(m[1]);
-  const od = v.start || b.start, teraz = b.czas || Date.now(), cz = czasPracy(Date.now() - od), zost = ile * DOBA - odT;
+  const v = wez(st.botV, st.botK), dlugo = v.lowca || ['szybki', 'trend'].includes(v.rodzaj), ile = dlugo ? b.dniLowcy : b.dniProby, przerwa = v.przerwa || 0, odT = Date.now() - (v.start || b.start) - przerwa, dz = Math.floor(odT / 864e5) + 1, po = odT > ile * 864e5, godz = t => new Date(t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }), kto = m => esc(m[0]) + ' ' + zl2(m[1]);
+  const od = v.start || b.start, teraz = b.czas || Date.now(), cz = czasPracy(odT), zost = ile * DOBA - odT;
   el.innerHTML = `<div class="srv zegar ${stare ? 'bad' : 'ok'}"><span class="si">${ic(stare ? 'alert' : 'clock')}</span><div><div class="sub">${stare ? `Brak świeżych danych od ${kiedyPL(teraz)}. Boty wystartowały` : od - b.start > GODZ ? 'Ten bot działa' : 'Boty działają'}</div>
       <b class="czas num">${cz.duzo}${stare ? ' temu' : ''}</b>${cz.razem ? `<div class="razem num">${cz.razem}</div>` : ''}
-      <div class="sub">Start od zera: ${kiedyPL(od)}. Prawdziwe ceny, wirtualne pieniądze.</div></div>
-      <div class="proba"><div class="mlabel"><span>Próba: ${esc(v.nazwa)}</span><span class="num">${po ? 'zakończona' : `dzień ${dz} z ${ile}`}</span></div><div class="meter ok"><i style="width:${Math.min(100, odT / (ile * DOBA) * 100).toFixed(1)}%"></i></div><div class="sub">${po ? `Koniec: ${kiedyPL(od + ile * DOBA)}` : `Zostało ${czasPracy(zost).duzo}`}</div></div></div>
+      <div class="sub">Start od zera: ${kiedyPL(od)}. Prawdziwe ceny, wirtualne pieniądze.${przerwa > GODZ ? ` Serwer stał ${czasPracy(przerwa).duzo}, tego czasu nie liczę.` : ''}</div></div>
+      <div class="proba"><div class="mlabel"><span>Próba: ${esc(v.nazwa)}</span><span class="num">${po ? 'zakończona' : `dzień ${dz} z ${ile}`}</span></div><div class="meter ok"><i style="width:${Math.min(100, odT / (ile * DOBA) * 100).toFixed(1)}%"></i></div><div class="sub">${po ? `Koniec: ${kiedyPL(od + przerwa + ile * DOBA)}` : `Zostało ${czasPracy(zost).duzo}`}</div></div></div>
     ${kwoty.length > 1 ? `<h2 class="sec">Kwota startowa</h2><div class="chips kwoty">${kwoty.map(q => `<button class="chip ${q === st.botK ? 'on' : ''}" data-kwota="${q}" aria-pressed="${q === st.botK}">${dl(q)}</button>`).join('')}</div>` : ''}
     ${[['Pośrednik', x => !x.rodzaj ? !x.lowca : x.rodzaj === 'posrednik'], ['Łowca zrzutów', x => x.lowca], ['Szybki łowca (duże monety)', x => x.rodzaj === 'szybki'], ['Granie z trendem', x => x.rodzaj === 'trend']].map(([tyt, f]) => [tyt, lista.filter(f)]).filter(g => g[1].length).map(([tyt, g]) => `<h2 class="sec">${tyt}</h2>
     <div class="botgrid">${g.map(x => { const id = x.id.split('@')[0]; return `<button class="botv ${id === st.botV ? 'on' : ''}" data-bot="${esc(id)}" aria-pressed="${id === st.botV}"><span>${esc(x.nazwa)}</span><b class="num ${cls(Math.round(x.zysk * 100))}">${zl2(x.zysk)}</b><small class="num">${pct2(x.pct)}${x.start - b.start > GODZ ? ` · od ${new Date(x.start).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' })}` : ''}</small></button>`; }).join('')}</div>`).join('')}

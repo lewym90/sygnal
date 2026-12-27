@@ -1,5 +1,6 @@
 // Serwer Sygnału: przechowuje pozycje z aplikacji i pilnuje ich co minutę, rynek co 5 minut.
 // Wiadomości idą na WhatsApp przez Gońca (kanał „sygnal”). Node 24, bez bibliotek.
+import { przesuniecie } from './zegar.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +33,9 @@ let trwa = false, licznik = 0;
 async function sprawdz(full) {
   if (trwa) return; trwa = true;
   try {
+    // serwer stał albo był zamrożony: powiedz, że przez ten czas nikt nie pilnował
+    const teraz = Date.now(), cisza = teraz - (stan.tetno || teraz); stan.tetno = teraz;
+    if (cisza > 30 * 60e3) await wyslij(`⚠️ Serwer miał przerwę\nPrzez ${cisza > 7200e3 ? Math.round(cisza / 3600e3) + ' godz.' : Math.round(cisza / 60e3) + ' min'} nie działał, więc nie pilnowałem pozycji ani sygnałów. Teraz już pilnuję.`);
     const msgs = await check(pozycje, stan, { full });
     zapisz('stan.json', stan);
     for (const m of msgs) await wyslij(m);
@@ -73,7 +77,7 @@ http.createServer((req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'GET' && p === '/doplyw') return doplyw().then(d => odp(200, d || { brak: true }));
-  if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), whatsapp, ostatnio });
+  if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), whatsapp, ostatnio, zegar: przesuniecie() });
   if (req.method === 'GET' && p === '/pozycje') return odp(200, pozycje);
   if (req.method === 'GET' && p.startsWith('/nagranie')) { // publiczne ceny z giełdy, do testowania pomysłów
     const kat = path.join(DANE, 'nagrania'), n = p.slice(10);
