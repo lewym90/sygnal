@@ -73,7 +73,10 @@ if (!stan.bezDuchow) { stan.bezDuchow = true; for (const v of [...(stan.lowcy ||
 stan.przerwy ??= [];
 const przerwa = (a, b) => { if (b - a > 30 * 60e3) { stan.przerwy.push([a, b]); if (stan.przerwy.length > 50) stan.przerwy.shift(); } };
 const stal = v => stan.przerwy.reduce((s, [a, b]) => s + Math.max(0, b - Math.max(a, v.start)), 0);
-if (!nowy) przerwa(stan.warianty[0].punkty.at(-1)[0], Date.now());
+if (!nowy) { // punkty są co 10 minut: większa dziura = serwer stał (pierwszy odstęp pomijamy, bo stare punkty są przycinane)
+  const p = [...stan.warianty[0].punkty.map(x => x[0]), Date.now()];
+  for (let i = p.length > 1900 ? 2 : 1; i < p.length; i++) if (!stan.przerwy.some(([a, b]) => a < p[i] && b > p[i - 1])) przerwa(p[i - 1], p[i]);
+}
 const nagranie = new Nagranie(DANE);
 const silnik = new Silnik([...stan.warianty]);
 for (const v of stan.warianty) for (const z of KWOTY) { const id = v.id + '@' + z; if (!stan.wieksze.some(x => x.id === id)) stan.wieksze.push(nowyWariant(id, v.waluta, v.prog, z / stan.kurs[v.waluta], v.start)); const y = stan.wieksze.find(x => x.id === id); if (v.tylko) y.tylko = v.tylko; }
