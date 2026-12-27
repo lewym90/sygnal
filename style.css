@@ -364,3 +364,4 @@ dialog label{margin-bottom:12px}
 .btab .naj{color:var(--gold2);font-weight:700}
 .war em{font-style:normal;color:var(--mute)}
 @media (max-width:1099px){#v-bot .grid-c{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}#v-bot .grid-c>.col{display:contents}#v-bot .grid-c .card{margin:0;min-width:0}#v-bot .tx{order:9}}
+.dolek p{margin:0;font-size:14.5px;color:var(--ink2)}.dolek p+p{margin-top:8px;color:var(--mute);font-size:13px}.nw{white-space:nowrap}

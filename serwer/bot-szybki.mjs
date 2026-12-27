@@ -9,7 +9,7 @@ export const nowyTrend = (id, kapital, t) => ({ ...nowyWariant(id, 'USD', 0, kap
 // Duet: szybki łowca i trend na jednym koncie. czesc = jaka część pieniędzy pracuje w każdym z nich (0,5 albo 1)
 export const nowyDuet = (id, czesc, kapital, t) => ({ ...nowyWariant(id, 'USD', 0, kapital, t), miejsca: 1, czesc, fut: {}, dzienSygn: 0 });
 
-function dzien(v, wart, t) {
+export function dzien(v, wart, t) {
   const d = dzienPL(t); if (v.dzien.d !== d) { v.dni.push({ d: v.dzien.d, r: wart / v.dzien.od - 1 }); v.dzien = { d, od: wart }; }
   v.szczyt = Math.max(v.szczyt, wart); v.dolek = Math.min(v.dolek, wart / v.szczyt - 1);
 }

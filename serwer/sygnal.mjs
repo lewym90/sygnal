@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { check } from './monitor.mjs';
 import { doplyw } from './doplyw.mjs';
+import { dolek } from './dolek.mjs';
 
 const PORT = +process.env.PORT || 18960;
 const DANE = process.env.SYGNAL_DANE || './dane';
@@ -77,6 +78,7 @@ http.createServer((req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'GET' && p === '/doplyw') return doplyw().then(d => odp(200, d || { brak: true }));
+  if (req.method === 'GET' && p === '/dolek') return dolek().then(d => odp(200, d || { brak: true }));
   if (req.method === 'GET' && p === '/zdrowie') return odp(200, { ok: true, pozycje: pozycje.length, goniec: !!(GONIEC_URL && GONIEC_KLUCZ), whatsapp, ostatnio, zegar: przesuniecie() });
   if (req.method === 'GET' && p === '/pozycje') return odp(200, pozycje);
   if (req.method === 'GET' && p.startsWith('/nagranie')) { // publiczne ceny z giełdy, do testowania pomysłów

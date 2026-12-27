@@ -3,6 +3,8 @@
 import * as E from '../engine.js';
 import { COINS as COINS0 } from '../coins.js';
 import { doplyw } from './doplyw.mjs';
+import { dolek, RAT, CO_DNI } from './dolek.mjs';
+import { trendBtc } from './bot-btc.mjs';
 // lista monet odświeżana co tydzień na GitHubie; serwer pobiera ją raz na dobę
 let COINS = COINS0, coinsAt = 0;
 async function refreshCoins() {
@@ -131,6 +133,17 @@ export async function check(positions, state, { full = true } = {}) {
       if (gap > 0.3) delete state.gap;
       seen.add('gap');
     }
+    // strefa dołka: BTC tańszy, niż średnio zapłacili za niego wszyscy. Rata raz w tygodniu, póki trend się nie odwróci;
+    // potem raty trzymamy do złamania nowego trendu (jak bot „BTC w dołku”)
+    const zb = closed(btc), trb = trendBtc(zb.map(x => x[4]), zb.at(-1)[0]), dol = await dolek(), cBtc = cache.BTC.d.at(-1)[4], rata = state.dolek || { n: 0, t: 0 };
+    if (rata.n && !rata.sygnal && trb?.kup) state.dolek = { ...rata, sygnal: true };
+    else if (rata.n && rata.sygnal && trb?.koniec) {
+      delete state.dolek; out('sell', 'SPRZEDAJ raty BTC', `Trend wzrostowy bitcoina się złamał. Jeśli kupowałeś raty w dołku, sprzedaj je teraz (cena ${pln(cBtc)}).`);
+    } else if (!rata.sygnal && !(reg.trend ?? reg.now) && dol && cBtc < dol.srednia && cBtc < reg.e200 && rata.n < RAT && Date.now() - rata.t >= CO_DNI * 864e5) {
+      state.dolek = { n: rata.n + 1, t: Date.now() };
+      out('buy', `BTC w strefie dołka: rata ${rata.n + 1} z ${RAT}`, `Bitcoin kosztuje ${pln(cBtc)}, czyli mniej, niż średnio zapłacili za niego wszyscy (${pln(dol.srednia)}).\nKup za *1/${RAT} kwoty*, którą przeznaczasz na BTC. Następna rata najwcześniej za tydzień.\nTo nie znaczy, że spadek się skończył: może być jeszcze dużo taniej, dlatego kupuj w ratach i tylko za pieniądze, których długo nie ruszysz.\nRaty nie zapisuj przez „Kupiłem”. Napiszę osobno, kiedy ją sprzedać.`);
+    }
+    seen.add('dolek');
     const first = !('regime' in state);
     send('regime', String(reg.now), 'market', reg.now ? 'Rynek odwrócił się w górę' : reg.trend ? 'Wstrzymuję sygnały KUP' : 'Rynek w trendzie spadkowym',
       reg.now ? 'Bitcoin jest nad rosnącą średnią 200-dniową, a na rynek dopływają dolary. Sygnały KUP są aktywne.' : reg.trend ? 'Trend Bitcoina jest wzrostowy, ale z rynku krypto odpływają dolary (stablecoiny z 30 dni na minusie). Nie otwieraj nowych pozycji, dam znać, gdy się odwróci.' : 'Bitcoin jest pod średnią 200-dniową albo ta średnia spada. Nie otwieraj nowych pozycji, czekam na odwrócenie.');

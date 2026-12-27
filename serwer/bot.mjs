@@ -7,6 +7,9 @@ import { Silnik, nowyWariant, podsumuj, dzienPL } from './bot-silnik.mjs';
 import { Nagranie } from './nagranie.mjs';
 import { Lowca, nowyLowca, zakres } from './bot-lowca.mjs';
 import { instrumenty, ceny as cenyKraken, ksiega as ksiegaKraken, OPLATY_KRAKEN } from './kraken.mjs';
+import { dolek } from './dolek.mjs';
+import { doplyw } from './doplyw.mjs';
+import { nowyBtc, trendBtc, zamiar, krokBtc } from './bot-btc.mjs';
 import { Szybki, nowySzybki, nowyTrend, nowyDuet, stawka, duetUstaw, DUZE, M5, kierunek, trendCena, trendUstaw } from './bot-szybki.mjs';
 
 const DANE = process.env.SYGNAL_DANE || './dane';
@@ -14,7 +17,7 @@ const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
 fs.mkdirSync(DANE, { recursive: true });
 const PLIK = path.join(DANE, 'bot.json');
 const KAPITAL_PLN = 500, KWOTY = [500, 1000, 2000, 5000, 20000], CO_MS = 4000, GODZ_RAPORTU = 21, TYDZIEN = 7 * 864e5;
-const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', e10s: 'Euro, częściej (surowo)', e20s: 'Euro, ostrożniej (surowo)', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki łowca, 2 naraz', s1: 'Szybki łowca, całość', tr: 'Trend BTC i ETH', dp: 'Duet, po połowie', dc: 'Duet, na całość', kp: 'Duet Kraken, po połowie', kc: 'Duet Kraken, na całość' };
+const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', e10s: 'Euro, częściej (surowo)', e20s: 'Euro, ostrożniej (surowo)', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki łowca, 2 naraz', s1: 'Szybki łowca, całość', tr: 'Trend BTC i ETH', dp: 'Duet, po połowie', dc: 'Duet, na całość', kp: 'Duet Kraken, po połowie', kc: 'Duet Kraken, na całość', bd: 'BTC w dołku', bs: 'BTC na sygnał' };
 const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
 const spij = ms => new Promise(r => setTimeout(r, ms));
 const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; e.czekaj = +r.headers.get('retry-after') || 0; throw e; } return r.json(); };
@@ -50,7 +53,7 @@ const naStart = blad => { try { const W = path.join(DANE, 'bot-widok.json'); fs.
 const opis = e => e.message + (e.cause?.code ? ' (' + e.cause.code + ')' : '');
 let stan = null; try { stan = JSON.parse(fs.readFileSync(PLIK, 'utf8')); } catch {}
 // nowa seria: wszystkie boty i kwoty startują od zera w tej samej chwili (stary wynik zostaje w pliku)
-const SERIA = 3;
+const SERIA = 4;
 if (stan && stan.seria !== SERIA) { try { fs.writeFileSync(path.join(DANE, `bot-seria${stan.seria || 1}.json`), JSON.stringify(stan)); } catch (e) { console.warn('archiwum:', e.message); } stan = null; }
 const nowy = !stan;
 if (nowy) naStart(null);
@@ -66,6 +69,7 @@ while (!stan) {
     dodaj('trend', 'tr', 'USD', (i, z) => nowyTrend(i, z, t));
     for (const [id, c] of [['dp', 0.5], ['dc', 1]]) dodaj('duet', id, 'USD', (i, z) => nowyDuet(i, c, z, t));
     for (const [id, c] of [['kp', 0.5], ['kc', 1]]) dodaj('kraken', id, 'USD', (i, z) => nowyDuet(i, c, z, t));
+    for (const [id, d] of [['bd', true], ['bs', false]]) dodaj('btc', id, 'USD', (i, z) => nowyBtc(i, d, z, t));
     stan = { seria: SERIA, start: t, kurs: k, boty, przerwy: [], tygodnie: [], raport: null };
   } catch (e) { console.warn('start:', opis(e)); naStart(opis(e)); await spij(15000); }
 }
@@ -88,7 +92,7 @@ const koniecTygodnia = n => stan.start + n * TYDZIEN + stal(stan);
 const zapisz = () => {
   const widok = { start: stan.start, kapital: KAPITAL_PLN, seria: SERIA, czas: ost.czas, blad: ost.blad, zegar: przesuniecie(), kwoty: KWOTY, tydzien: stan.tygodnie.length + 1, podsumowanie: koniecTygodnia(stan.tygodnie.length + 1), kraken: { czas: ostK.czas, blad: ostK.blad }, warianty: widoczne.map(v => {
     const k = stan.kurs[v.waluta], w = wartosc(v), p = podsumuj(v, w), rodzaj = RODZAJ.get(v);
-    return { id: v.id, baza: baza(v), nazwa: NAZWY[baza(v)], kapital: Math.round(v.kapital * k), rodzaj, tyg: stan.tygodnie.map(x => +(x.zysk[v.id] ?? 0).toFixed(2)), kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), czeka: v.K ? lowca.czeka(v) : v.miejsca ? Object.keys((rodzaj === 'kraken' ? szybkiK : szybki).poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
+    return { id: v.id, baza: baza(v), nazwa: NAZWY[baza(v)], kapital: Math.round(v.kapital * k), rodzaj, raty: rodzaj === 'btc' ? { w: v.wDolku, n: v.rat, sygnal: v.sygnal } : undefined, tyg: stan.tygodnie.map(x => +(x.zysk[v.id] ?? 0).toFixed(2)), kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), czeka: v.K ? lowca.czeka(v) : v.miejsca ? Object.keys((rodzaj === 'kraken' ? szybkiK : szybki).poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
       najlepsza: p.najlepsza && [p.najlepsza[0], p.najlepsza[1] * k], najgorsza: p.najgorsza && [p.najgorsza[0], p.najgorsza[1] * k], kupna: v.kupna, sprzedaze: v.sprzedaze, awaryjne: v.awaryjne, obrot: v.obrot * k,
       dolek: v.dolek, wMonetach: p.wMonetach, pauza: !!v.stopDnia, monety: v.prog && !v.id.includes('@') ? Object.entries(v.monety).map(([m, x]) => [m, +(x.wynik * k).toFixed(2), x.n]).sort((a, b) => b[1] - a[1]) : undefined, dniPlus: v.dni.filter(x => x.r > 0).length, dniRazem: v.dni.length, punkty: rzadko(v.punkty, v.id.includes('@') ? 100 : 250).map(([t, x]) => [t, +(x * k).toFixed(2)]), ostatnie: v.ostatnie.slice(-12).reverse().map(([t, m, r, c, kw, z]) => [t, m, r, c, kw * k, z * k]) };
   }) };
@@ -136,6 +140,19 @@ async function stawkiDnia() {
   const k = {}, st = {}; for (const s of ['BTC', 'ETH']) { const z = (await pobierz(BN + `klines?symbol=${s}USDT&interval=1d&limit=130`)).filter(x => x[6] < Date.now()); if (z.at(-1)[0] !== (d - 1) * 864e5) return null; const c = z.map(x => +x[4]); k[s] = kierunek(c.slice(-70)); st[s] = stawka(c); if (k[s] == null || st[s] == null) return null; }
   return stawki = { d, k, st };
 }
+// boty na samym BTC: trend raz na dobę, średnia cena zakupu co kilka godzin (dolek.mjs)
+let trB = null, trBT = 0;
+async function trendDnia() {
+  const d = Math.floor(Date.now() / 864e5); if (trB?.d === d || Date.now() - trBT < 60e3) return trB; trBT = Date.now();
+  const z = (await pobierz(BN + 'klines?symbol=BTCUSDT&interval=1d&limit=1000')).filter(x => x[6] < Date.now()); if (z.at(-1)[0] !== (d - 1) * 864e5) return trB;
+  return trB = trendBtc(z.map(x => +x[4]), d);
+}
+async function botyBtc(pary) {
+  const p = pary['BTC/USD']; if (!p || p.duch) return;
+  const [tr, d, dop] = await Promise.all([trendDnia(), dolek(), doplyw()]), dane = { t: Date.now(), cena: p.ask, tr, srednia: d?.srednia || 0, dop: dop?.ok };
+  let k = null; if (B.btc.some(v => zamiar(v, dane))) k = silnik.ksiega['BTC/USD'] || await ksiegaRx('BTC/USD');
+  for (const v of B.btc) krokBtc(silnik, v, dane, k);
+}
 async function dobowe(ref) {
   const lista = [...B.trend, ...B.duet], d = Math.floor(Date.now() / 864e5); if (lista.every(v => v.dzienSygn === d)) return; const x = await stawkiDnia(); if (x?.d !== d) return;
   const z = (v, r) => silnik.zapisz(v, r), t = Date.now();
@@ -169,6 +186,8 @@ async function petlaKraken() {
     await spij(Math.max(500, Math.min(60000, CO_MS * 2 ** Math.min(bl, 4)) - (Date.now() - t0)));
   }
 }
+const ksiegaRx = async k => { const o = (await rx(`order-book/${k.replace('/', '-')}?region=EEA`)).data, l = (x, zn) => x.map(y => [+y.p, +y.q]).filter(y => y[0] > 0 && y[1] > 0).sort((a, b) => zn * (a[0] - b[0])); return { asks: l(o.asks, 1), bids: l(o.bids, -1) }; };
+let btcTrwa = false;
 async function migawka() {
   if (Date.now() - konf > 12 * 3600e3) { try { await konfiguracja(); } catch (e) { if (!konf) throw e; konf = Date.now() - 11 * 3600e3; } }
   if (++nr % 2 || !ukCache) ukCache = await rx('tickers?region=UK'); // co drugi raz: mniej transferu
@@ -186,16 +205,16 @@ async function migawka() {
   // gdy łowca kupuje albo wychodzi: sprawdź, ile naprawdę stoi na giełdzie (najwyżej 4 monety naraz, żeby nie zgubić rytmu)
   silnik.ksiega = {};
   for (const k of [...new Set([...szybki.potrzebne(pary, t), ...lowca.potrzebne(pary, t)])].slice(0, 4)) {
-    try { const o = (await rx(`order-book/${k.replace('/', '-')}?region=EEA`)).data, l = (x, zn) => x.map(y => [+y.p, +y.q]).filter(y => y[0] > 0 && y[1] > 0).sort((a, b) => zn * (a[0] - b[0])); silnik.ksiega[k] = { asks: l(o.asks, 1), bids: l(o.bids, -1) }; } catch (e) { console.warn('księga', k, e.message); }
+    try { silnik.ksiega[k] = await ksiegaRx(k); } catch (e) { console.warn('księga', k, e.message); }
   }
-  lowca.krok(pary, t); for (const v of [...B.duet, ...B.trend]) trendCena(v, ref, t); szybki.krok(pary, t); piecMinut(usdc).catch(e => console.warn('szybki:', e.message)); dobowe(ref).catch(e => console.warn('trend:', e.message)); godzinowe(usdc).catch(e => console.warn('łowca:', e.message));
+  lowca.krok(pary, t); for (const v of [...B.duet, ...B.trend]) trendCena(v, ref, t); szybki.krok(pary, t); if (!btcTrwa) { btcTrwa = true; botyBtc(pary).catch(e => console.warn('BTC:', e.message)).finally(() => { btcTrwa = false; }); } piecMinut(usdc).catch(e => console.warn('szybki:', e.message)); dobowe(ref).catch(e => console.warn('trend:', e.message)); godzinowe(usdc).catch(e => console.warn('łowca:', e.message));
 }
 
 const kurs = v => stan.kurs[v.waluta], kwota = v => +(v.id.split('@')[1] || KAPITAL_PLN), konto = (id, z) => widoczne.find(v => baza(v) === id && kwota(v) === z);
 const wynikZl = v => (wartosc(v) - v.kapital) * kurs(v), masz = v => kwota(v) + wynikZl(v);
 const lista = f => [...podstawowe].sort((a, b) => wynikZl(b) - wynikZl(a)).map(f).join('\n');
 // próba zaliczona: zysk, zysk także bez najlepszej monety i co najmniej 60% dni na plusie
-const zalicza = v => { const p = podsumuj(v, wartosc(v)); return p.zysk > 0 && p.bezNajlepszej > 0 && v.dni.length > 0 && v.dni.filter(x => x.r > 0).length >= v.dni.length * 0.6; };
+const zalicza = v => { const p = podsumuj(v, wartosc(v)); return p.zysk > 0 && (p.bezNajlepszej > 0 || RODZAJ.get(v) === 'btc') && v.dni.length > 0 && v.dni.filter(x => x.r > 0).length >= v.dni.length * 0.6; };
 async function raporty() {
   const t = Date.now(), d = dzienPL(t), g = +new Date(t).toLocaleString('en-GB', { timeZone: 'Europe/Warsaw', hour: '2-digit', hour12: false });
   for (const v of [...B.posrednik, ...B.surowy]) if (v.alarm) { v.alarm = null; if (!v.id.includes('@')) await wyslij(`🤖 Bot (na niby)\n${NAZWY[v.id]}: strata 5% w jeden dzień. Hamulec zadziałał, dziś już nic nie kupuje.`); }
@@ -213,7 +232,7 @@ async function raporty() {
   await wyslij(`🤖 Boty na niby, dzień ${dzien}\nTyle miałbyś teraz, wpłacając 500 zł do jednego bota:\n\n${lista(v => `${NAZWY[v.id]}: ${zl(masz(v))} (dziś ${zn((wartosc(v) - v.dzien.od) * kurs(v))})`)}\n\nInne kwoty są w aplikacji.`);
 }
 
-if (nowy) await wyslij(`🤖 Boty wystartowały od zera\nWszystkie i na wszystkich kwotach (500 zł, 1, 2, 5 i 20 tys.) ruszyły w tej samej chwili. Doszły cztery nowe: dwa Duety na cenach Krakena i dwa „surowe”, które reagują wolniej i łapią mniej transakcji.\nPieniądze są wirtualne, ceny prawdziwe. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00, a podsumowanie co tydzień. Boty grają bez końca.`);
+if (nowy) await wyslij(`🤖 Boty wystartowały od zera\nWszystkie i na wszystkich kwotach (500 zł, 1, 2, 5 i 20 tys.) ruszyły w tej samej chwili. Doszły dwa nowe: „BTC w dołku” kupuje bitcoina w ratach, gdy jest tani, a „BTC na sygnał” czeka na odwrócenie trendu. Zobaczymy, kto wygra.\nPieniądze są wirtualne, ceny prawdziwe. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00, a podsumowanie co tydzień. Boty grają bez końca.`);
 petlaKraken();
 let nrPunktu = 0, bledy = 0, zapis = 0, punkt = widoczne[0].punkty.at(-1)[0], ok = Date.now();
 for (;;) {

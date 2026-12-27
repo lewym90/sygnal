@@ -57,6 +57,7 @@ async function load() {
     const [rate, stats] = await Promise.all([getRate(), fetch(st.set.platform === 'x' ? 'stats-x.json' : 'stats.json').then(r => r.json()).catch(() => null), refreshCandles('BTC', true)]);
     st.rate = rate; LS.set('rate', rate); st.stats = stats;
     const dop = await fetch(SERWER + '/doplyw', { signal: AbortSignal.timeout(6000) }).then(r => r.ok ? r.json() : null).then(d => d && !d.brak ? d : null).catch(() => null);
+    fetch(SERWER + '/dolek', { signal: AbortSignal.timeout(9000) }).then(r => r.ok ? r.json() : null).then(d => { st.dolek = d && d.srednia ? { ...d, mapa: new Map(d.seria) } : null; route(true); }).catch(() => {});
     const btc = st.candles.BTC; st.reg = E.zDoplywem(E.btcRegime(btc.slice(0, btc[btc.length - 1][0] + 864e5 > Date.now() ? -1 : undefined)), dop);
     const held = new Set(st.pos.map(p => p.sym));
     const syms = [...new Set([...coinList().map(c => c[0]), ...held])].filter(s => s !== 'BTC');
@@ -190,6 +191,21 @@ const TITLES = { market: 'Rynek', coin: 'Szczegóły', btc: 'Odwrócenie rynku',
 const ORDER = { KUP: 0, BLISKO: 1, OBSERWUJ: 2, CZEKAJ: 3, 'SŁABA': 4, 'RYNEK SPADA': 5 };
 const ranga = s => (coinList().find(c => c[0] === s) || [])[2] ?? null;
 const wielka = s => { const r = ranga(s); return r !== null && r <= E.NAJWIEKSZE; };
+// strefa dołka: BTC tańszy niż średnia cena, po której kupili go wszyscy posiadacze (dane z serwera)
+const strefa = () => { const d = st.dolek, c = st.candles.BTC?.at(-1)?.[4]; return d && c ? { srednia: d.srednia, cena: c, w: c < d.srednia && !(st.reg?.trend ?? st.reg?.now), roz: d.srednia / c - 1 } : null; };
+// próg KUP = wyższa z dwóch linii: najwyższe zamknięcie z 50 dni i średnia z 200 dni. Bez wzrostu ceny sam opada.
+function progKup(d) {
+  const c = E.prepare(d).c.slice(), n = c.length; let e = E.prepare(d).e200[n - 1]; const licz = () => Math.max(e, ...c.slice(-50)), dzis = Math.max(e, ...c.slice(-51, -1));
+  for (let k = 0; k < 30; k++) { c.push(c[n - 1]); e += (c[n - 1] - e) * 2 / 201; }
+  return { dzis, zaMiesiac: licz() };
+}
+function dolekHtml() {
+  const z = strefa(); if (!z || (st.reg?.trend ?? st.reg?.now)) return '';
+  const n = x => `<b class="num nw">${pln(x)}</b>`, stopka = '<p class="sub">W 5 z 7 dawnych spadków takie raty dały lepszą cenę niż czekanie na KUP, w 2 taką samą. Po drodze cena spadała czasem jeszcze o ponad połowę, więc tylko pieniądze, których długo nie ruszysz.</p>';
+  return z.w ? `<div class="verdict v-KUP dolek"><div class="vh"><div class="vi">${ic('down')}</div><div class="big">Kupuj ratami</div></div>
+    <p>Trend jest jeszcze spadkowy, ale bitcoin jest w strefie dołka: kosztuje mniej, niż średnio zapłacili za niego wszyscy posiadacze (${n(z.srednia)}). Raz w tygodniu dostaniesz na WhatsAppie wiadomość o racie: <b>1/20 kwoty</b>, którą przeznaczasz na BTC. Napiszę też, kiedy raty sprzedać.</p>${stopka}</div>`
+    : `<div class="card dolek"><h3>${z.roz > -0.1 ? 'Blisko strefy dołka' : 'Do strefy dołka daleko'}</h3><p>Zaczyna się poniżej ${n(z.srednia)}. Tyle średnio zapłacili za bitcoina wszyscy posiadacze. Gdy cena spadnie niżej, napiszę na WhatsAppie, żeby kupić pierwszą ratę.</p>${stopka}</div>`;
+}
 function regimeHtml() {
   const g = st.reg; if (!g) return '<div class="skel"></div>';
   const prog = Math.max(0, Math.min(1, g.price / g.e200));
@@ -201,7 +217,7 @@ function regimeHtml() {
     <button class="btn ghost" data-v="btc">Szczegóły ${ic('chev')}</button></div>`;
   const below = g.price < g.e200;
   return `<div class="regime bad"><div class="rh"><div class="ri">${ic('bear')}</div><div><h3>Rynek w trendzie spadkowym. Nie kupuj.</h3>
-    <p>${below ? `Bitcoin jest ${pct(1 - g.price / g.e200, false)} poniżej średniej 200-dniowej.` : 'Bitcoin jest nad średnią 200-dniową, ale ona wciąż opada.'} Czekamy na odwrócenie trendu.</p></div></div>
+    <p>${below ? `Bitcoin jest ${pct(1 - g.price / g.e200, false)} poniżej średniej 200-dniowej.` : 'Bitcoin jest nad średnią 200-dniową, ale ona wciąż opada.'} Czekamy na odwrócenie trendu.${strefa()?.w ? ' Wyjątek: BTC jest w strefie dołka i można go kupować ratami.' : ''}</p></div></div>
     <button class="btn ghost" data-v="btc">Śledź odwrócenie ${ic('chev')}</button>
     <div class="mwrap"><div class="mlabel"><span>${(prog * 100).toFixed(0)}% drogi do średniej 200-dniowej</span><span class="num">${Math.round(g.e200).toLocaleString('pl-PL')} $</span></div><div class="meter"><i style="width:${(prog * 100).toFixed(1)}%"></i></div></div></div>`;
 }
@@ -291,11 +307,12 @@ function renderCoin(s) {
     <div class="hero">${logo(s, 1)}<div><h1>${esc(nameOf(s))}<small>${esc(s)}</small></h1><span class="sub">Siła trendu ${r.score}/100</span></div>
       <div class="hp"><div class="price num${flash(s)}">${pln(r.price)}</div><span class="num ${cls(r.chg7)}">${pct(r.chg7)} (7 dni)</span></div></div>
     <div class="grid-c"><div class="col">
-      ${verdictHtml(s, pr, p)}
-      ${p ? `<button class="btn ${pr.pos.state === 'SPRZEDAJ' ? 'gold' : 'ghost'} wide" data-sell="${esc(p.id)}">Sprzedałem ${esc(s)}</button>` : `<button class="btn ${r.state === 'KUP' ? 'gold' : 'ghost'} wide" data-buy="${esc(s)}">Kupiłem ${esc(s)}</button>`}
+      ${s === 'BTC' && !p && strefa()?.w ? '' : verdictHtml(s, pr, p)}
+      ${s === 'BTC' && !p ? dolekHtml() : ''}
+      ${p ? `<button class="btn ${pr.pos.state === 'SPRZEDAJ' ? 'gold' : 'ghost'} wide" data-sell="${esc(p.id)}">Sprzedałem ${esc(s)}</button>` : s === 'BTC' && strefa()?.w ? '' : `<button class="btn ${r.state === 'KUP' ? 'gold' : 'ghost'} wide" data-buy="${esc(s)}">Kupiłem ${esc(s)}</button>`}
       <div class="card chartcard"><div class="ch"><div class="chips">${[90, 180, 365, 900].map(n => `<button class="chip ${st.range === n ? 'on' : ''}" data-range="${n}">${n < 365 ? n + ' dni' : n === 365 ? '1 rok' : 'Wszystko'}</button>`).join('')}</div></div>
         <div class="fig" id="fig"><canvas id="chart"></canvas><div class="tip" id="tip"></div></div>
-        <div class="legend"><span><i style="background:var(--blue)"></i>średnia 50 dni</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span style="color:var(--buy)"><i class="d"></i>poziom KUP</span>${p ? '<span style="color:var(--sell)"><i class="d"></i>stop</span>' : ''}<span>▲ ▼ dawne kupna i sprzedaże</span></div></div>
+        <div class="legend"><span><i style="background:var(--blue)"></i>średnia 50 dni</span><span><i style="background:var(--warn)"></i>średnia 200 dni</span><span style="color:var(--buy)"><i class="d"></i>próg KUP</span>${s === 'BTC' && st.dolek ? '<span><i style="background:#c084fc"></i>średnia cena zakupu wszystkich</span>' : ''}${p ? '<span style="color:var(--sell)"><i class="d"></i>stop</span>' : ''}<span>▲ ▼ dawne kupna i sprzedaże</span></div>${(k => k && k.zaMiesiac < k.dzis * .995 ? `<p class="sub" style="margin:10px 0 0">Próg KUP to dziś <b class="num nw">${pln(k.dzis)}</b> i spada z czasem. Gdyby cena stała w miejscu, za miesiąc byłoby to ok. <b class="num nw">${pln(k.zaMiesiac)}</b>.</p>` : '')(r.state !== 'KUP' && wielka(s) && progKup(st.candles[s]))}</div>
     </div><div class="col">
       ${cs ? `<div class="card"><h3>Wehikuł czasu – strategia na ${esc(s)} od ${new Date(cs.since).getFullYear()}</h3>
         <p class="sub" style="margin:-4px 0 10px">Każdy dawny KUP i SPRZEDAJ, z opłatą ${String(st.set.feePct).replace('.', ',')}% (${st.set.platform === 'x' ? 'Revolut X' : 'zwykły Revolut'}).</p>
@@ -340,7 +357,8 @@ function drawChart(s, pr, p) {
     }
     const line = (f, col, w = 1.8, dash = []) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); let on = false;
       for (let i = from; i < n; i++) { const v = f(i); if (!isFinite(v)) continue; on ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)); on = true; } g.stroke(); g.setLineDash([]); };
-    line(i => S.e50[i], '#5aa2ff'); line(i => S.e200[i], '#f5b83d'); line(i => i > 50 ? hi50(i) : NaN, 'rgba(34,212,123,.75)', 1.5, [5, 4]);
+    line(i => S.e50[i], '#5aa2ff'); line(i => S.e200[i], '#f5b83d'); line(i => i > 50 ? Math.max(hi50(i), S.e200[i]) : NaN, 'rgba(34,212,123,.75)', 1.5, [5, 4]);
+    if (s === 'BTC' && st.dolek) line(i => st.dolek.mapa.get(S.t[i]) ?? (i === n - 1 ? st.dolek.srednia : NaN), '#c084fc', 1.8);
     const label = (v, col, txt) => { const yy = y(v); g.fillStyle = col; const w = g.measureText(txt).width + 10; g.fillRect(W - pad.r + 2, yy - 9, Math.min(w, pad.r - 2), 18); g.fillStyle = '#07080a'; g.font = '700 10.5px Inter'; g.fillText(txt, W - pad.r + 6, yy + 4); g.font = '500 11px Inter, sans-serif'; };
     if (p && pr?.pos) { const yy = y(pr.pos.stop); g.strokeStyle = '#ff4d5e'; g.lineWidth = 1.5; g.setLineDash([6, 4]); g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(W - pad.r, yy); g.stroke(); g.setLineDash([]);
       label(pr.pos.stop, '#ff4d5e', 'STOP');
@@ -495,11 +513,11 @@ function slupki(v, od, teraz) {
   return { dni, lista: out };
 }
 const OPISY = { e10: 'mały zysk, ale często', e20: 'większy zysk, ale rzadziej', u10: 'mały zysk, ale często', u20: 'większy zysk, ale rzadziej', e10d: 'tylko 19 dużych monet', u10d: 'tylko 19 dużych monet', e10s: 'gorsze warunki niż „częściej”', e20s: 'gorsze warunki niż „ostrożniej”',
-  l5: 'czeka na bardzo duży spadek', l4: 'czeka na duży spadek', s2: 'łapie dwa nagłe spadki naraz', s1: 'wszystko na jeden spadek', tr: 'gra na wzrost albo na spadek', dp: 'szybki łowca i trend', dc: 'szybki łowca i trend', kp: 'jak Duet, na giełdzie Kraken', kc: 'jak Duet, na giełdzie Kraken' };
+  l5: 'czeka na bardzo duży spadek', l4: 'czeka na duży spadek', s2: 'łapie dwa nagłe spadki naraz', s1: 'wszystko na jeden spadek', tr: 'gra na wzrost albo na spadek', dp: 'szybki łowca i trend', dc: 'szybki łowca i trend', kp: 'jak Duet, na giełdzie Kraken', kc: 'jak Duet, na giełdzie Kraken', bd: 'kupuje ratami, gdy jest tanio', bs: 'czeka na odwrócenie trendu' };
 const rodz = x => x.rodzaj || (x.lowca ? 'lowca' : 'posrednik');
 const KWOTA_KR = q => q < 1000 ? q + ' zł' : q / 1000 + ' tys.';
 // warunki próby: zysk, zysk także bez najlepszej monety i co najmniej 60% dni na plusie
-const zalicza = x => x.zysk > 0.005 && x.bezNajlepszej > 0.005 && x.dniRazem > 0 && x.dniPlus >= x.dniRazem * 0.6;
+const zalicza = x => x.zysk > 0.005 && (x.rodzaj === 'btc' || x.bezNajlepszej > 0.005) && x.dniRazem > 0 && x.dniPlus >= x.dniRazem * 0.6;
 
 function renderBot() {
   const el = $('#v-bot'), b = st.bot, ID = location.hash.slice(5);
@@ -542,13 +560,14 @@ const JAK = {
   szybki: v => `Co 5 minut sprawdza ${v.czeka || 19} dużych monet. Gdy któraś nagle mocno spadnie, kupuje i sprzedaje przy odbiciu, najpóźniej po ok. godzinie. „2 naraz” dzieli pieniądze na dwie okazje, „całość” stawia wszystko na jedną.`,
   trend: v => `Raz dziennie sprawdza, czy BTC i ETH rosną, czy spadają, i gra w tę stronę. Teraz: ${kierTxt(v)}.`,
   duet: v => `Dwa boty na jednym koncie: szybki łowca i trend. „Po połowie” daje każdemu pół pieniędzy, „na całość” daje każdemu wszystko, więc i zysk, i strata mogą być większe. Trend teraz: ${kierTxt(v)}.`,
+  btc: v => v.raty?.w ? `Kupuje bitcoina w 20 ratach, najwyżej jedną na tydzień i tylko wtedy, gdy kosztuje mniej, niż średnio zapłacili za niego wszyscy. Kupionych rat: ${v.raty.n}. Gdy trend się odwróci, dokłada resztę, a sprzedaje, gdy trend znów się złamie.` : 'Czeka, aż bitcoin odwróci trend w górę, i wtedy kupuje za wszystko. Sprzedaje, gdy trend się złamie. To porównanie dla bota „BTC w dołku”.',
   kraken: v => `Gra tak jak Duet, ale liczy prawdziwe ceny i opłaty giełdy Kraken, na której dałoby się to robić naprawdę. „Po połowie” daje łowcy i trendowi po pół pieniędzy, „na całość” każdemu wszystko. Trend teraz: ${kierTxt(v)}.`,
 };
 const kierTxt = v => (v.kier || []).map(([s, w]) => `${esc(s)} ${Math.abs(w) < 0.005 ? 'czeka' : (w > 0 ? 'na wzrost' : 'na spadek') + (v.rodzaj === 'trend' ? '' : ` za ${Math.round(Math.abs(w) * 100)}% kwoty`)}`).join(', ') || 'jeszcze sprawdza kierunek';
 function botSzczegoly(b, wez, kwoty, teraz, praca) {
   const v = wez(st.botK), ms = praca(v), dni = ms / DOBA, r = rodz(v), naDobe = v.zysk / dni, tyg = b.tydzien || 1, nast = b.podsumowanie || v.start + (v.przerwa || 0) + 7 * DOBA;
   const wTyg = Math.min(1, Math.max(0, 1 - (nast - teraz) / (7 * DOBA))), sl = slupki(v, v.start, teraz), wid = sl.lista.slice(sl.dni ? -7 : -12), mx = Math.max(...wid.map(x => Math.abs(x.r)), 0.01), ruch = wid.some(x => Math.abs(x.r) > 0.004);
-  const jedna = r !== 'trend' && v.zysk > v.kapital * 0.002 && v.najlepsza && v.najlepsza[1] >= v.zysk / 2, kr = x => { const y = Math.abs(x) < 0.05 ? 0 : x, d = Math.abs(y) >= 10 ? 0 : 1; return (y > 0 ? '+' : y < 0 ? '−' : '') + Math.abs(y).toLocaleString('pl-PL', { maximumFractionDigits: d, useGrouping: 'always' }); };
+  const jedna = r !== 'trend' && r !== 'btc' && v.zysk > v.kapital * 0.002 && v.najlepsza && v.najlepsza[1] >= v.zysk / 2, kr = x => { const y = Math.abs(x) < 0.05 ? 0 : x, d = Math.abs(y) >= 10 ? 0 : 1; return (y > 0 ? '+' : y < 0 ? '−' : '') + Math.abs(y).toLocaleString('pl-PL', { maximumFractionDigits: d, useGrouping: 'always' }); };
   const srednio = (nazwa, x, po, kiedy) => `<tr><td>${nazwa}</td>${dni >= po ? `<td class="num ${zn2(x)}"><b>${zl2(x)}</b></td>` : `<td class="mute">${kiedy}</td>`}</tr>`;
   const gral = v.kupna + v.sprzedaze + v.awaryjne > 0;
   return `<p class="bdata">Gra ${czasPracy(ms)}, od ${dzienM(v.start)}${v.przerwa > GODZ ? `. Serwer stał ${czasPracy(v.przerwa)}, tego nie liczę` : ''}.</p>
@@ -563,7 +582,7 @@ function botSzczegoly(b, wez, kwoty, teraz, praca) {
     <div class="card"><div class="mlabel"><h3 style="margin:0">Tydzień ${tyg}</h3><span class="num">dzień ${Math.min(7, Math.floor(wTyg * 7) + 1)} z 7</span></div><div class="meter zl"><i style="width:${(wTyg * 100).toFixed(1)}%"></i></div>
       <p class="sub" style="margin:10px 0 0">Podsumowanie: ${kiedyPL(nast)}. Potem gra dalej na tym samym koncie.</p>
       ${v.tyg?.length ? `<table class="trades srednie"><tbody>${v.tyg.map((x, i) => [i + 1, x]).slice(-6).reverse().map(([n, x]) => `<tr><td>Tydzień ${n}</td><td class="num ${zn2(x)}">${zl2(x)}</td></tr>`).join('')}</tbody></table>` : ''}
-      <h4>Kiedy wynik będzie dobry</h4><ul class="war">${[[v.zysk > 0.005, 'jest zysk'], [v.bezNajlepszej > 0.005, 'jest zysk także bez najlepszej monety'], [v.dniRazem > 0 && v.dniPlus >= v.dniRazem * 0.6, `co najmniej 60% dni na plusie${v.dniRazem ? ` (teraz\u00a0${v.dniPlus}\u00a0z\u00a0${v.dniRazem})` : ''}`]].map(([t, x]) => `<li class="${t ? 'tak' : ''}">${ic(t ? 'check' : 'clock')}<span>${x}${t ? '' : ' <em>jeszcze nie</em>'}</span></li>`).join('')}</ul></div>
+      <h4>Kiedy wynik będzie dobry</h4><ul class="war">${[[v.zysk > 0.005, 'jest zysk'], ...(r === 'btc' ? [] : [[v.bezNajlepszej > 0.005, 'jest zysk także bez najlepszej monety']]), [v.dniRazem > 0 && v.dniPlus >= v.dniRazem * 0.6, `co najmniej 60% dni na plusie${v.dniRazem ? ` (teraz\u00a0${v.dniPlus}\u00a0z\u00a0${v.dniRazem})` : ''}`]].map(([t, x]) => `<li class="${t ? 'tak' : ''}">${ic(t ? 'check' : 'clock')}<span>${x}${t ? '' : ' <em>jeszcze nie</em>'}</span></li>`).join('')}</ul></div>
     <div class="card"><h3>Jak gra ten bot</h3><p style="margin:0">${JAK[r](v)}</p></div>
   </div></div>`;
 }
@@ -584,6 +603,7 @@ function renderInfo() {
   $('#v-info').innerHTML = `<div class="info"><div class="grid-c"><div class="col">
     <div class="card"><h3>Zasady kupna i sprzedaży</h3><div class="rules">
       ${rule('r-buy', 'up', 'KUP', 'Bitcoin nad rosnącą średnią 200-dniową, na rynek dopływają dolary (stablecoinów jest więcej niż 30 dni temu), a moneta z 20 największych (także sam BTC) jest nad swoją średnią 200-dniową i przebija najwyższy poziom z 50 dni. Wiadomość przychodzi od razu.')}
+      ${rule('r-buy', 'down', 'BTC: kupuj ratami', 'Tylko dla bitcoina w trendzie spadkowym: gdy kosztuje mniej, niż średnio zapłacili za niego wszyscy posiadacze. Najwyżej jedna rata na tydzień, 1/20 kwoty.')}
       ${rule('r-warn', 'alert', 'OBSERWUJ', 'Mniejsza moneta wybija albo jest tego blisko. Tylko do obserwacji: w teście od 2024 takie zakupy traciły.')}
       ${rule('r-buy', 'check', 'TRZYMAJ', 'Trend trwa. Stop idzie w górę za ceną: najwyższy szczyt od zakupu minus 4× dzienna zmienność (ATR). Stop startowy: zakup minus 2,5× ATR.')}
       ${rule('r-warn', 'alert', 'UWAGA', 'Cena jest mniej niż 3% nad stopem albo chwilowo pod nim. Liczy się zamknięcie dnia (01:00) – nie sprzedawaj w panice w ciągu dnia.')}
