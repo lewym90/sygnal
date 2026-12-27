@@ -14,13 +14,41 @@ export const dzienPL = t => new Date(t).toLocaleDateString('sv-SE', { timeZone: 
 const krokW = (x, k, gora) => { const n = x / k; return (gora ? Math.ceil(n - 1e-7) : Math.floor(n + 1e-7)) * k; };
 
 const zUK = (p, c) => { if (!p.uk) return false; const bl = a => Math.min(Math.abs(c - a[0]), Math.abs(c - a[1])); return bl(p.uk) <= bl([p.bid, p.ask]); };
-// Czy zlecenie kupna czekające po cenie `cena` naprawdę by się zrealizowało i na jaką kwotę:
-// albo cały rynek (Binance) spadł do tej ceny, albo ktoś na Revolut X naprawdę po niej handlował (wtedy 30% tego obrotu).
+// ---------- ile giełda naprawdę przyjmie (łowcy i Duet) ----------
+// s.ksiega[para] = { asks: [[cena, ile]...], bids: [...] }: 5 najlepszych poziomów z Revolut X, pobrane tuż przed decyzją
+const ZAPAS = 500; // $: gdy księgi nie udało się pobrać
+const DOLEW = 0.3; // kolejne porcje tego samego zlecenia: zakładamy, że odnowiło się 30% ofert
+const druk = (s, k, f) => (s.nowe || []).reduce((a, x) => a + (x.para === k && f(x.cena) ? x.cena * x.ile : 0), 0) * s.u.udzial;
+// zlecenie kupna czeka po `cena`: liczy się tylko, gdy cały rynek (Binance) spadł do tej ceny albo ktoś na Revolut X naprawdę po niej handlował
 export function kupione(s, k, p, cena) {
-  if (p.ask <= cena && s.uczciwa?.[k] <= cena * 1.002) return Infinity;
-  return (s.nowe || []).reduce((a, x) => a + (x.para === k && x.cena < cena ? x.cena * x.ile : 0), 0) * s.u.udzial;
+  const d = druk(s, k, c => c < cena); if (!(p.ask <= cena && s.uczciwa?.[k] <= cena * 1.002)) return d;
+  const a = s.ksiega?.[k]?.asks; if (!a?.length) return Math.max(d, ZAPAS);
+  const do_ = Math.max(cena, a[0][0] * 1.001); return Math.max(d, a.reduce((x, [c, q]) => x + (c <= do_ ? c * q : 0), 0));
 }
-export const sprzedane = (s, k, p, cel) => p.bid >= cel && !p.duch || (s.nowe || []).some(x => x.para === k && x.cena > cel);
+// zlecenie sprzedaży czeka po `cel`: ile $ zejdzie teraz
+function sprzedane(s, k, p, cel) {
+  const d = druk(s, k, c => c > cel); if (!(p.bid >= cel && !p.duch)) return d;
+  const b = s.ksiega?.[k]?.bids; if (!b?.length) return Math.max(d, ZAPAS);
+  const od = Math.min(cel, b[0][0] * 0.999); return Math.max(d, b.reduce((x, [c, q]) => x + (c >= od ? c * q : 0), 0));
+}
+// kupno (albo dokupienie reszty tego samego zlecenia); chce = docelowa kwota pozycji
+export function kup(s, v, k, p, cena, chce, t, nowa) {
+  const poz = v.poz[k], moze = kupione(s, k, p, cena) * (poz ? DOLEW : 1), kw = Math.min(chce - (poz?.koszt || 0), v.gotowka, moze); if (!(kw > Math.max(0.3, poz ? chce * 0.01 : 0))) return false;
+  const q = v.poz[k] ??= { ile: 0, koszt: 0, od: t, ostCena: p.bid, ...nowa }; q.ile += kw / cena; q.koszt += kw; v.gotowka -= kw; v.kupna++; v.obrot += kw; (v.monety[k] ??= { wynik: 0, n: 0 }).n++;
+  s.zapisz(v, [t, k, 'K', cena, kw, 0]); return true;
+}
+// wyjście: po cenie celu (tyle, ile rynek weźmie) albo po czasie w dół księgi, po coraz gorszych cenach
+export function wyjdz(s, v, k, p, t, poCzasie) {
+  const z = v.poz[k]; if (!p.duch) z.ostCena = p.bid;
+  const kw = sprzedane(s, k, p, z.cel) * (z.czesciowo ? DOLEW : 1);
+  if (kw > 0.2) { const ile = Math.min(z.ile, kw / z.cel); z.czesciowo = true; s.sprzedaj(v, k, ile, z.cel, t, false); return; }
+  if (!poCzasie || p.duch) return;
+  const b = s.ksiega?.[k]?.bids; let ile = 0, za = 0;
+  if (b?.length) for (const [c, q] of b) { const x = Math.min(q, z.ile - ile); ile += x; za += x * c; if (ile >= z.ile * (1 - 1e-9)) break; } else { ile = Math.min(z.ile, ZAPAS / p.bid); za = ile * p.bid; }
+  if (ile > 0) s.sprzedaj(v, k, ile, za / ile, t, true);
+}
+// czy w tej chwili potrzebna jest księga (coś kupujemy albo z czegoś wychodzimy)
+export const czyWyjscie = (s, v, k, p, poCzasie) => poCzasie || sprzedane(s, k, p, v.poz[k].cel) > 0;
 
 export function nowyWariant(id, waluta, prog, kapital, t) {
   return { id, waluta, prog, start: t, kapital, gotowka: kapital, poz: {}, monety: {}, dzien: { d: dzienPL(t), od: kapital }, dni: [],

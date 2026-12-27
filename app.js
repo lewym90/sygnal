@@ -507,10 +507,10 @@ function srednieCard(v, od, teraz) {
 }
 // ten sam bot na różnych kwotach, liczony od tej samej chwili
 function kwotyCard(b, wez, kwoty, dl) {
-  const pos = wez(st.botV, b.kapital).rodzaj === 'posrednik', wsp = pos && wez(st.botV, kwoty[1]).wsp, od = wsp ? wsp.od : wez(st.botV, b.kapital).start;
+  const pos = b.warianty.some(x => x.id === st.botV + '@' + kwoty[1]), wsp = pos && wez(st.botV, kwoty[1]).wsp, od = wsp ? wsp.od : wez(st.botV, b.kapital).start;
   const w = kwoty.map(q => { const p = wsp && q === b.kapital ? wsp.pct500 : wez(st.botV, q).pct; return `<tr><td>${dl(q)}</td><td class="num ${cls(Math.round(p * q * 100))}">${zl2(p * q)}</td><td class="num">${pct2(p)}</td></tr>`; }).join('');
   return `<div class="card"><h3>Ten sam bot na różnych kwotach</h3><table class="trades"><thead><tr><th>Kwota</th><th>Wynik</th><th>Procent</th></tr></thead><tbody>${w}</tbody></table>
-    <p class="sub" style="margin:10px 0 0">${wsp ? `Liczone od ${kiedyPL(od)}, dlatego 500 zł ma tu inny wynik niż na kafelku. ` : ''}${pos ? 'Każda kwota handluje osobno. Jeśli procent wyraźnie spada przy większej kwocie, giełda nie przyjmuje tak dużych zleceń.' : 'Tu wynik jest przeliczony z 500 zł. Zakłada, że giełda przyjmie całe zlecenie, a przy dużych kwotach może nie przyjąć.'} Zysk pracuje dalej: kolejne zlecenia liczą się od aktualnej wartości, nie od kwoty startowej. Strata działa tak samo.</p></div>`;
+    <p class="sub" style="margin:10px 0 0">${wsp ? `Liczone od ${kiedyPL(od)}, dlatego 500 zł ma tu inny wynik niż na kafelku. ` : ''}${pos ? 'Każda kwota ma własne konto i handluje osobno. Jeśli procent wyraźnie spada przy większej kwocie, giełda nie przyjmuje tak dużych zleceń.' : 'Tu wynik jest przeliczony z 500 zł. Zakłada, że giełda przyjmie całe zlecenie, a przy dużych kwotach może nie przyjąć.'} Zysk pracuje dalej: kolejne zlecenia liczą się od aktualnej wartości, nie od kwoty startowej. Strata działa tak samo.</p></div>`;
 }
 function renderBot() {
   const el = $('#v-bot'), b = st.bot;
@@ -520,10 +520,10 @@ function renderBot() {
   if (b.brak) { el.innerHTML = '<div class="card"><h3>Bot jeszcze nie działa</h3><p style="margin:0 0 10px">Zaktualizuj serwer, a bot sam wystartuje z wirtualnymi 500 zł:</p><div class="cmd">sudo sygnal-aktualizuj</div></div>'; return; }
   const stare = Date.now() - b.czas > 5 * 60e3, kwoty = b.kwoty || [b.kapital], dl = q => q < 1000 ? q + ' zł' : q / 1000 + ' tys.';
   if (!kwoty.includes(st.botK)) st.botK = kwoty[0];
-  const naKwote = (x, q) => { // łowcy i trend: wynik rośnie razem z kwotą
+  const naKwote = (x, q) => { // tylko dopóki serwer nie ma osobnego konta dla tej kwoty
     const m = q / b.kapital; if (m === 1) return x;
     const kr = a => a && [a[0], a[1] * m]; return { ...x, kapital: q, wartosc: x.wartosc * m, zysk: x.zysk * m, bezNajlepszej: x.bezNajlepszej * m, najlepsza: kr(x.najlepsza), najgorsza: kr(x.najgorsza), punkty: x.punkty.map(kr), ostatnie: x.ostatnie.map(([t, p, r, c, kw, z]) => [t, p, r, c, kw * m, z * m]) }; };
-  const wez = (id, q) => { const x = b.warianty.find(y => y.id === id); return q === b.kapital ? x : x.rodzaj === 'posrednik' ? b.warianty.find(y => y.id === id + '@' + q) || x : naKwote(x, q); };
+  const wez = (id, q) => { const x = b.warianty.find(y => y.id === id); if (q === b.kapital) return x; return b.warianty.find(y => y.id === id + '@' + q) || (x.rodzaj === 'posrednik' ? x : naKwote(x, q)); };
   const bazy = b.warianty.filter(x => !x.id.includes('@')), lista = bazy.map(x => wez(x.id, st.botK));
   st.botV = bazy.some(x => x.id === st.botV) ? st.botV : bazy[0].id;
   const v = wez(st.botV, st.botK), dlugo = v.lowca || ['szybki', 'trend', 'duet'].includes(v.rodzaj), ile = dlugo ? b.dniLowcy : b.dniProby, przerwa = v.przerwa || 0, odT = Date.now() - (v.start || b.start) - przerwa, dz = Math.floor(odT / 864e5) + 1, po = odT > ile * 864e5, godz = t => new Date(t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }), kto = m => esc(m[0]) + ' ' + zl2(m[1]);
