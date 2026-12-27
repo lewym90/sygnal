@@ -80,6 +80,8 @@ while (!stan) {
   } catch (e) { console.warn('start:', opis(e)); naStart(opis(e)); await spij(15000); }
 }
 const B = stan.boty, widoczne = Object.values(B).flat(), RODZAJ = new Map(Object.entries(B).flatMap(([r, l]) => l.map(v => [v, r]))), baza = v => v.id.split('@')[0], podstawowe = widoczne.filter(v => !v.id.includes('@'));
+// zmiana zasady trendu bez zerowania kont: kierunek liczymy od razu jeszcze raz, a otwartym pozycjom dopisujemy cenę wejścia
+if (stan.zasada !== 2) { for (const v of [...B.trend, ...B.duet, ...B.kraken]) { v.dzienSygn = 0; for (const [s, p] of Object.entries(v.fut || {})) if (p.ile && p.we == null) { const r = v.ostatnie.findLast(x => x[1] === s && 'WD'.includes(x[2])); p.we = r?.[3] ?? p.cena; p.od = r?.[0] ?? p.t; p.wyn = p.ile * (p.cena - p.we) - Math.abs(p.ile) * p.we * (B.kraken.includes(v) ? 0.0005 : 0.0006); } } stan.zasada = 2; }
 // przerwy w pracy (serwer stał) nie liczą się do czasu działania ani do średnich
 const przerwa = (a, b) => { if (b - a > 30 * 60e3) { stan.przerwy.push([a, b]); if (stan.przerwy.length > 50) stan.przerwy.shift(); } };
 const stal = v => stan.przerwy.reduce((s, [a, b]) => s + Math.max(0, b - Math.max(a, v.start)), 0);
@@ -97,10 +99,16 @@ const rzadko = (p, ile) => { const n = Math.ceil(p.length / ile); return n < 2 ?
 // koniec n-tego tygodnia pracy (przestoje serwera się nie liczą)
 const koniecTygodnia = n => stan.start + n * TYDZIEN + stal(stan);
 const dniGry = v => v.dni.filter(x => Math.abs(x.r) > 1e-7); // dni, w których bot nic nie robił, nie liczą się ani na plus, ani na minus
+// co bot trzyma teraz: [moneta, K kupione / W na wzrost / D na spadek, cena wejścia, cena teraz, kwota zł, wynik zł, od kiedy, waluta ceny]
+const trzyma = (v, k) => [
+  ...Object.entries(v.fut || {}).filter(([, p]) => p.ile).map(([s, p]) => [s, p.ile > 0 ? 'W' : 'D', p.we ?? p.cena, p.cena, Math.abs(p.ile) * p.cena * k, (p.wyn || 0) * k, p.od ?? p.t, 'USD']),
+  ...(v.otw || []).map(p => [p.m, p.zn > 0 ? 'W' : 'D', p.cena, p.mark ?? p.cena, p.ile * p.cena * k, (p.zn * p.ile * ((p.mark ?? p.cena) - p.cena) - (p.op || 0)) * k, p.t, 'USD']),
+  ...Object.entries(v.poz || {}).filter(([, p]) => p.ile > 0).map(([m, p]) => { const c = p.ostCena || p.koszt / p.ile; return [m.split('/')[0], 'K', p.koszt / p.ile, c, p.koszt * k, (p.ile * c - p.koszt) * k, p.od || 0, v.waluta]; }),
+].sort((a, b) => b[4] - a[4]);
 const zapisz = () => {
   const widok = { start: stan.start, kapital: KAPITAL_PLN, seria: SERIA, czas: ost.czas, blad: ost.blad, zegar: przesuniecie(), kwoty: KWOTY, tydzien: stan.tygodnie.length + 1, podsumowanie: koniecTygodnia(stan.tygodnie.length + 1), kraken: { czas: ostK.czas, blad: ostK.blad }, warianty: widoczne.map(v => {
     const k = stan.kurs[v.waluta], w = wartosc(v), p = podsumuj(v, w), rodzaj = RODZAJ.get(v);
-    return { id: v.id, baza: baza(v), nazwa: NAZWY[baza(v)], kapital: Math.round(v.kapital * k), rodzaj, raty: rodzaj === 'btc' ? { w: v.wDolku, n: v.rat, sygnal: v.sygnal } : undefined, tyg: stan.tygodnie.map(x => +(x.zysk[v.id] ?? 0).toFixed(2)), kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), otwarte: v.otw?.map(p => [p.m, p.zn]), czeka: v.otw ? oder.obserwuje || 0 : v.K ? lowca.czeka(v) : v.miejsca ? Object.keys((rodzaj === 'kraken' ? szybkiK : szybki).poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
+    return { id: v.id, baza: baza(v), nazwa: NAZWY[baza(v)], kapital: Math.round(v.kapital * k), rodzaj, raty: rodzaj === 'btc' ? { w: v.wDolku, n: v.rat, sygnal: v.sygnal } : undefined, tyg: stan.tygodnie.map(x => +(x.zysk[v.id] ?? 0).toFixed(2)), kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), otwarte: v.otw?.map(p => [p.m, p.zn]), gra: trzyma(v, k).slice(0, 8), graIle: trzyma(v, k).length, czeka: v.otw ? oder.obserwuje || 0 : v.K ? lowca.czeka(v) : v.miejsca ? Object.keys((rodzaj === 'kraken' ? szybkiK : szybki).poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
       najlepsza: p.najlepsza && [p.najlepsza[0], p.najlepsza[1] * k], najgorsza: p.najgorsza && [p.najgorsza[0], p.najgorsza[1] * k], kupna: v.kupna, sprzedaze: v.sprzedaze, awaryjne: v.awaryjne, obrot: v.obrot * k,
       dolek: v.dolek, wMonetach: p.wMonetach, pauza: !!v.stopDnia, monety: v.prog && !v.id.includes('@') ? Object.entries(v.monety).map(([m, x]) => [m, +(x.wynik * k).toFixed(2), x.n]).sort((a, b) => b[1] - a[1]) : undefined, dniPlus: v.dni.filter(x => x.r > 0).length, dniRazem: dniGry(v).length, punkty: rzadko(v.punkty, v.id.includes('@') ? 100 : 250).map(([t, x]) => [t, +(x * k).toFixed(2)]), ostatnie: v.ostatnie.slice(-12).reverse().map(([t, m, r, c, kw, z]) => [t, m, r, c, kw * k, z * k]) };
   }) };

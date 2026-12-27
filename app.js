@@ -497,6 +497,27 @@ async function loadBot() {
   try { const r = await fetch(SERWER + '/bot', { signal: AbortSignal.timeout(15000) }); st.bot = r.status === 404 ? { brak: true } : r.ok ? await r.json() : { off: true }; } catch { st.bot = { off: true }; }
   st.botBusy = false; if (toBot()) renderBot();
 }
+// co bot trzyma w tej chwili: kupione monety albo gra na wzrost/spadek, z ceną wejścia, a przy BTC i ETH także kurs monety
+const cenaM = (c, w) => c.toLocaleString('pl-PL', { maximumSignificantDigits: 5, useGrouping: 'always' }) + '\u00a0' + (w === 'EUR' ? '€' : '$');
+function kurs15(s) {
+  const k = (st.k15 ??= {})[s]; if (k && (k.trwa || Date.now() - k.t < 5 * 60e3)) return k.d;
+  st.k15[s] = { t: 0, d: k?.d, trwa: true };
+  fetch(`${API}/klines?symbol=${s}USDT&interval=15m&limit=672`).then(r => r.ok ? r.json() : Promise.reject()).then(x => { st.k15[s] = { t: Date.now(), d: x.map(y => [y[0], +y[4]]) }; if (location.hash.startsWith('#bot-')) renderBot(); }).catch(() => { st.k15[s] = { t: Date.now() - 4 * 60e3, d: k?.d }; });
+  return k?.d;
+}
+function kursWykres(s, we, od, teraz, cena) {
+  const d0 = kurs15(s); if (!d0) return ''; const T0 = Math.max(Math.min(od - 6 * GODZ, teraz - DOBA), d0[0][0]), d = [...d0.filter(x => x[0] >= T0 && x[0] < teraz), [teraz, cena]]; if (d.length < 5) return '';
+  const ys = [we, ...d.map(x => x[1])], lo = Math.min(...ys), r = Math.max(...ys) - lo || 1, X = t => Math.max(0, Math.min(1, (t - T0) / (teraz - T0))) * 100, Y = c => 92 - (c - lo) / r * 84;
+  return `<div class="kursw"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Kurs ${esc(s)} i cena wejścia bota"><line x1="0" x2="100" y1="${Y(we)}" y2="${Y(we)}" stroke="rgba(255,255,255,.35)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><polyline points="${d.map(([t, c]) => X(t).toFixed(2) + ',' + Y(c).toFixed(2)).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>${od >= T0 ? `<i style="left:${X(od)}%;top:${Y(we)}%"></i>` : ''}</div><div class="podwykr"><span>kurs ${esc(s)}</span><span>${od >= T0 ? 'kropka: tu bot wszedł' : 'przerywana linia: cena wejścia'}</span><span>teraz</span></div>`;
+}
+function trzymaHtml(v, teraz) {
+  if (!v.gra) return ''; const r = rodz(v), wyk = ['trend', 'duet', 'kraken', 'btc'].includes(r), reszta = v.graIle - v.gra.length;
+  const co = { K: 'kupione', W: 'gra na wzrost', D: 'gra na spadek' };
+  return `<div class="card trzyma"><h3>Co trzyma teraz</h3>${v.gra.length ? v.gra.map(([m, t, we, c, kw, z, od, w]) => `<div class="tw"><div class="tg"><span><b>${esc(m)}</b> <em class="${t === 'D' ? 'dn' : 'up'}">${co[t]}</em></span><b class="num ${zn2(z)}">${zl2(z)}</b></div>
+      <p>${t === 'K' ? 'Kupił' : 'Wszedł'} ${od > 1e12 ? kiedyPL(od) + ' ' : ''}po ${cenaM(we, w)}, teraz ${cenaM(c, w)} <span class="nw">(${pct2(c / we - 1)})</span>. Gra za ${masz(kw)}.</p>${wyk && ['BTC', 'ETH'].includes(m) && t !== 'K' || r === 'btc' ? kursWykres(m, we, od, teraz, c) : ''}</div>`).join('')
+      + (reszta > 0 ? `<p class="sub">I jeszcze ${odm(reszta, 'moneta', 'monety', 'monet')}.</p>` : '') + (v.gra.some(x => x[1] === 'D') ? '<p class="sub">Gra na spadek zarabia, gdy cena spada, a traci, gdy rośnie.</p>' : '')
+    : `<p>Nic. ${r === 'trend' ? 'Kierunek BTC i ETH jest niejasny, więc czeka.' : 'Czeka na okazję.'}</p>`}</div>`;
+}
 function botLine(p, base) {
   if (p.length < 3) return '<p class="sub" style="margin:0">Wykres pojawi się po kilkunastu minutach pracy.</p>';
   const ys = p.map(x => x[1]), lo = Math.min(base, ...ys), hi = Math.max(base, ...ys), r = Math.max(hi - lo, base * 0.002), t0 = p[0][0], T = p.at(-1)[0] - t0 || 1;
@@ -569,14 +590,13 @@ const JAK = {
   surowy: () => 'Gra tak samo jak zwykły pośrednik, ale zakładam gorsze warunki: reaguje po 3 sekundach zamiast po jednej i łapie najwyżej 10% cudzych transakcji zamiast 30%. Jeśli i on zarabia, wynik jest bardziej wiarygodny.',
   lowca: v => `Czeka z kupnem głęboko pod ceną. Gdy moneta nagle runie, kupuje tanio i sprzedaje przy odbiciu, a bez odbicia wychodzi po ok. 6 godzinach, czasem ze stratą. ${v.czeka ? `Teraz pilnuje ${odm(v.czeka, 'monety', 'monet', 'monet')}. ` : ''}Bywają dni bez żadnej okazji.`,
   szybki: v => `Co 5 minut sprawdza ${v.czeka || 19} dużych monet. Gdy któraś nagle mocno spadnie, kupuje i sprzedaje przy odbiciu, najpóźniej po ok. godzinie. „2 naraz” dzieli pieniądze na dwie okazje, „całość” stawia wszystko na jedną.`,
-  trend: v => `Raz dziennie sprawdza, czy BTC i ETH rosną, czy spadają, i gra w tę stronę. Teraz: ${kierTxt(v)}.`,
-  duet: v => `Dwa boty na jednym koncie: szybki łowca i trend. „Po połowie” daje każdemu pół pieniędzy, „na całość” daje każdemu wszystko, więc i zysk, i strata mogą być większe. Trend teraz: ${kierTxt(v)}.`,
+  trend: () => 'Raz dziennie sprawdza, czy BTC i ETH rosną, czy spadają, i gra w tę stronę. Na spadek gra tylko wtedy, gdy cena jest niżej niż dwa tygodnie temu.',
+  duet: v => `Dwa boty na jednym koncie: szybki łowca i trend. „Po połowie” daje każdemu pół pieniędzy, „na całość” daje każdemu wszystko, więc i zysk, i strata mogą być większe.`,
   btc: v => v.raty?.w ? `Kupuje bitcoina w 20 ratach, najwyżej jedną na tydzień i tylko wtedy, gdy kosztuje mniej, niż średnio zapłacili za niego wszyscy. Kupionych rat: ${v.raty.n}. Gdy trend się odwróci, dokłada resztę, a sprzedaje, gdy trend znów się złamie.` : 'Czeka, aż bitcoin odwróci trend w górę, i wtedy kupuje za wszystko. Sprzedaje, gdy trend się złamie. To porównanie dla bota „BTC w dołku”.',
   panika: v => `Czeka, aż w jedną dobę co czwarta z 40 największych monet spadnie o ponad 15%. Wtedy kupuje po równo 10 największych i sprzedaje je po 48 godzinach. Zdarza się to średnio 6–7 razy w roku, więc przez większość czasu nic nie robi.`,
-  oderw: v => `Pilnuje ${v.czeka ? odm(v.czeka, 'monety', 'monet', 'monet') : 'wszystkich płynnych monet'} na giełdzie Kraken. Gdy cena którejś nagle odskoczy w kilka minut dużo dalej niż zwykle, gra na jej powrót: po spadku na wzrost, po wystrzale na spadek. Wychodzi po odbiciu, najpóźniej po godzinie. Najwyżej 5 monet naraz.${v.otwarte?.length ? ` Teraz gra: ${v.otwarte.map(([m, z]) => esc(m) + (z > 0 ? ' na wzrost' : ' na spadek')).join(', ')}.` : ''}`,
-  kraken: v => `Gra tak jak Duet, ale liczy prawdziwe ceny i opłaty giełdy Kraken, na której dałoby się to robić naprawdę. „Po połowie” daje łowcy i trendowi po pół pieniędzy, „na całość” każdemu wszystko. Trend teraz: ${kierTxt(v)}.`,
+  oderw: v => `Pilnuje ${v.czeka ? odm(v.czeka, 'monety', 'monet', 'monet') : 'wszystkich płynnych monet'} na giełdzie Kraken. Gdy cena którejś nagle odskoczy w kilka minut dużo dalej niż zwykle, gra na jej powrót: po spadku na wzrost, po wystrzale na spadek. Wychodzi po odbiciu, najpóźniej po godzinie. Najwyżej 5 monet naraz.`,
+  kraken: v => `Gra tak jak Duet, ale liczy prawdziwe ceny i opłaty giełdy Kraken, na której dałoby się to robić naprawdę. „Po połowie” daje łowcy i trendowi po pół pieniędzy, „na całość” każdemu wszystko.`,
 };
-const kierTxt = v => (v.kier || []).map(([s, w]) => `${esc(s)} ${Math.abs(w) < 0.005 ? 'czeka' : (w > 0 ? 'na wzrost' : 'na spadek') + (v.rodzaj === 'trend' ? '' : ` za ${Math.round(Math.abs(w) * 100)}% kwoty`)}`).join(', ') || 'jeszcze sprawdza kierunek';
 function botSzczegoly(b, wez, kwoty, teraz, praca) {
   const v = wez(st.botK), ms = praca(v), dni = ms / DOBA, r = rodz(v), naDobe = v.zysk / dni, tyg = b.tydzien || 1, nast = b.podsumowanie || v.start + (v.przerwa || 0) + 7 * DOBA;
   const wTyg = Math.min(1, Math.max(0, 1 - (nast - teraz) / (7 * DOBA))), sl = slupki(v, v.start, teraz), wid = sl.lista.slice(sl.dni ? -7 : -12), mx = Math.max(...wid.map(x => Math.abs(x.r)), 0.01), ruch = wid.some(x => Math.abs(x.r) > 0.004);
@@ -585,7 +605,8 @@ function botSzczegoly(b, wez, kwoty, teraz, praca) {
   const gral = v.kupna + v.sprzedaze + v.awaryjne > 0;
   return `<p class="bdata">Gra ${czasPracy(ms)}, od ${dzienM(v.start)}${v.przerwa > GODZ ? `. Serwer stał ${czasPracy(v.przerwa)}, tego nie liczę` : ''}.</p>
   <div class="grid-c"><div class="col">
-    <div class="card hero"><span class="t1">Masz teraz</span><b class="duza num">${masz(v.wartosc)}</b><b class="zys num ${zn2(v.zysk)}">${zl2(v.zysk)} (${pct2(v.pct)})</b><span class="t2">wpłacone ${wplata(st.botK)}${v.pauza ? '. Dziś stracił 5% i do jutra nic nie kupuje' : ''}</span>${gral ? botLine([[v.start, v.kapital], ...v.punkty.filter(x => x[0] > v.start), [teraz, v.wartosc]], v.kapital) : '<p class="sub" style="margin:10px 0 0">Ten bot jeszcze nic nie kupił. Czeka na okazję.</p>'}</div>
+    <div class="card hero"><span class="t1">Masz teraz</span><b class="duza num">${masz(v.wartosc)}</b><b class="zys num ${zn2(v.zysk)}">${zl2(v.zysk)} (${pct2(v.pct)})</b><span class="t2">wpłacone ${wplata(st.botK)}${v.pauza ? '. Dziś stracił 5% i do jutra nic nie kupuje' : ''}</span>${gral ? '<span class="wykt">Twoje pieniądze w czasie</span>' + botLine([[v.start, v.kapital], ...v.punkty.filter(x => x[0] > v.start), [teraz, v.wartosc]], v.kapital) : '<p class="sub" style="margin:10px 0 0">Ten bot jeszcze nic nie kupił. Czeka na okazję.</p>'}</div>
+    ${gral ? trzymaHtml(v, teraz) : ''}
     <div class="card"><h3>Gdybyś wpłacił inną kwotę</h3><table class="trades inne"><thead><tr><th>Wpłacone</th><th>Masz teraz</th><th>Zysk lub strata</th></tr></thead><tbody>${kwoty.map(k => { const x = wez(k); return `<tr class="${k === st.botK ? 'on' : ''}"><td><button data-kwota="${k}" aria-pressed="${k === st.botK}">${wplata(k)}</button></td><td class="num"><b>${masz(x.wartosc)}</b></td><td class="num ${zn2(x.zysk)}">${zl2(x.zysk)}</td></tr>`; }).join('')}</tbody></table></div>
     ${jedna ? `<div class="card uwaga"><h3>Uwaga: ${v.najlepsza[1] >= v.zysk * 0.95 ? 'cały zysk' : 'większość zysku'} z jednej monety</h3><p>${esc(v.najlepsza[0].split('/')[0])} dał ${zl2(v.najlepsza[1])}, a cały wynik to ${zl2(v.zysk)}. Bez niego miałbyś ${masz(v.kapital + v.bezNajlepszej)}.</p></div>` : ''}
     <div class="card tx"><h3>Ostatnie transakcje</h3>${v.ostatnie.length ? `<table class="trades"><thead><tr><th>Kiedy</th><th>Moneta</th><th>Co</th><th>Kwota</th><th>Zysk</th></tr></thead><tbody>${v.ostatnie.slice(0, 8).map(([t, m, r, , kw, z]) => `<tr><td>${dzienM(t) !== dzienM(teraz) ? new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'numeric' }) + ' ' : ''}${godzM(t)}</td><td>${esc(m.split('/')[0])}</td><td>${{ K: 'kupno', S: 'sprzedaż', A: 'sprzedaż', W: 'na wzrost', D: 'na spadek', Z: 'koniec' }[r]}</td><td class="num">${bezZl(masz(kw))}</td><td class="num ${'KWD'.includes(r) ? '' : zn2(z)}">${'KWD'.includes(r) ? '–' : bezZl(zl2(z))}</td></tr>`).join('')}</tbody></table>` : '<p class="sub" style="margin:0">Jeszcze żadnej.</p>'}</div>
