@@ -1,0 +1,24 @@
+import assert from 'assert';import {Handel,nowyHandel,wartoscHandel,HAN} from '../../../serwer/bot-handel.mjs';
+let los=7;const R=()=>(los=(los*16807)%2147483647)/2147483647;
+const mon=['AAA','BBB','CCC','DDD','EEE','FFF','GGG','HHH','III','JJJ','KKK','LLL','MMM','NNN'],t0=Date.UTC(2026,11,28,10);
+const w=[nowyHandel('hz',{m:.005,ma:.002,cap:.2,ryz:.005},137,t0),nowyHandel('hz@5000',{m:.005,ma:.002,cap:.2,ryz:.01},1370,t0),nowyHandel('hc',{m:.003,ma:.001,cap:.15,ryz:.02,maksH:4,spadek:.05},1370,t0)],zap=[];
+const h=new Handel(w,(v,r)=>zap.push([v.id,...r]),async m=>({min:Array.from({length:62},(_,i)=>[Math.floor(e.t/6e4)-61+i,10]),kw:Array.from({length:75},(_,i)=>[Math.floor(e.t/6e4)-374+i*5,10])}));const e={t:t0};
+let id=0,maksRez=0,maksMon=0,bezPop=0,buf=[];const kup={};
+for(let i=0;i<9000;i++){const t=t0+i*4000;e.t=t;const pary={},ref={};mon.forEach((m,k)=>{const c=10*(1+.004*Math.sin(i/700+k));ref[m]=c;pary[m+'/USD']={bid:c*.99,ask:c*1.01,obrot:k===13?100:50000,krok:.0001}});ref.BTC=5e4;pary['BTC/USD']={bid:49990,ask:50010,obrot:1e8,krok:1};
+ const tr=buf;buf=[];if(R()<.5){const k=Math.floor(R()*14),m=mon[k],k2=R()<.5&&k!==12;/* LLL..: MMM nikt nie kupuje */buf.push({id:'x'+id++,t:t+500+R()*3000,para:m+'/USD',cena:ref[m]*(k2?1+.006*R():1-.012*R()),ile:R()*60,kupuje:k2});}
+ const stare=w.map(v=>v.gotowka),mo=h.krok({t,pary,ref},tr,t-1000);await h.uzupelnij([...new Set(mo)],t);
+ const q=h.q.at(-1);for(const v of w){const z=q.zl[v.id],s=Object.values(z).reduce((a,x)=>a+x,0);assert(s<=v.gotowka+1e-6,'rezerwacja ponad gotówkę');assert(Object.keys(z).length<=HAN.naraz);maksRez=Math.max(maksRez,s/v.kapital);maksMon=Math.max(maksMon,Object.keys(z).length);assert(v.gotowka>=-1e-9);
+  for(const[p,x]of Object.entries(v.poz)){assert(x.ile>0);assert(x.koszt<=wartoscHandel(v)*v.han.cap*1.03,'za dużo w jednej: '+x.koszt/v.kapital)}
+  const kos=Object.values(v.poz).reduce((a,p)=>a+p.koszt,0),zr=Object.values(v.monety).reduce((a,x)=>a+x.wynik,0);assert(Math.abs(v.gotowka+kos-v.kapital-zr)<1e-6,'księga')}}
+for(const v of w){console.log(v.id,(wartoscHandel(v)-v.kapital).toFixed(2),v.kupna,v.sprzedaze,Object.keys(v.monety).length);assert(!v.monety['MMM/USD'],'kupił bez popytu');assert(!v.monety['NNN/USD'],'kupił martwą parę');assert(!v.monety['BTC/USD']);assert(v.kupna>50&&v.sprzedaze>50);assert(wartoscHandel(v)>v.kapital)}
+for(const x of zap){assert(x[5]>0);if(x[3]==='K')assert(x[6]===0)}
+const h2=new Handel([nowyHandel('hz',{m:.005,ma:.002,cap:.2,ryz:.005},1370,t0),nowyHandel('h4',{m:.005,ma:.002,cap:.2,ryz:.005,maksH:4,spadek:.05},1370,t0)],()=>{},async()=>({min:Array.from({length:62},(_,i)=>[Math.floor(t0/6e4)-61+i,10]),kw:Array.from({length:75},(_,i)=>[Math.floor(t0/6e4)-374+i*5,i<20?10.8:10])}));h2.krok({t:t0,pary:{'AAA/USD':{bid:9.9,ask:10.1,obrot:5e4,krok:.001}},ref:{AAA:10}},[],t0);await h2.uzupelnij(['AAA'],t0);
+console.log('OK maks. rezerwacja',maksRez.toFixed(2),'maks. monet',maksMon);
+// po 4 godzinach oddaje, a monety po spadku o ponad 5% nie bierze
+{const w3=[nowyHandel('h4',{m:.005,ma:.002,cap:.2,ryz:.005,maksH:4,spadek:.05},1370,t0),nowyHandel('hz',{m:.005,ma:.002,cap:.2,ryz:.005},1370,t0)],z3=[],h3=new Handel(w3,(v,r)=>z3.push(r),async()=>({min:Array.from({length:62},(_,i)=>[Math.floor(t0/6e4)-61+i,10]),kw:Array.from({length:75},(_,i)=>[Math.floor(t0/6e4)-374+i*5,10])}));
+w3[0].poz['AAA/USD']={ile:10,koszt:99.5,od:t0-5*36e5,sr:t0-4.1*36e5,ostCena:9.95};w3[0].poz['BBB/USD']={ile:10,koszt:99.5,od:t0-5*36e5,sr:t0-3.9*36e5,ostCena:9.95};w3[0].gotowka-=199;w3[1].poz['AAA/USD']={ile:10,koszt:99.5,od:t0-9*36e5,sr:t0-9*36e5,ostCena:9.95};w3[1].gotowka-=99.5;h3.krok({t:t0,pary:{'AAA/USD':{bid:9.96,ask:10.05,obrot:5e4,krok:.001},'BBB/USD':{bid:9.96,ask:10.05,obrot:5e4,krok:.001}},ref:{AAA:10,BBB:10}},[],t0);
+assert(!w3[0].poz['AAA/USD']&&w3[0].poz['BBB/USD']);assert.equal(z3.length,1);assert.equal(z3[0][2],'A');assert(Math.abs(w3[0].gotowka-(1370-199+10*9.96*(1-.0009)))<1e-9);assert.equal(w3[0].awaryjne,1);assert(w3[1].poz['AAA/USD'],'zwykły trzyma');
+h2.r['AAA/USD']=Array.from({length:12},(_,i)=>[t0-6e5+i*5e4,1]);h2.pop['AAA/USD']=[[t0-1e5,1.01,5000,true],[t0-1e5,.99,5000,false]];
+h2.krok({t:t0+6e4,pary:{'AAA/USD':{bid:9.9,ask:10.1,obrot:5e4,krok:.001}},ref:{AAA:10}},[],t0);const zz=h2.q.at(-1).zl;assert(zz.hz['AAA/USD']>0,'zwykły kupuje');assert(!zz.h4['AAA/USD'],'po spadku o 7% wersja 4 h nie kupuje');
+// moneta z małym obrotem: nie kupuje, ale to, co ma, dalej wycenia i sprzedaje
+h2.w[0].poz['BBB/USD']={ile:10,koszt:99.5,od:t0,sr:t0,ostCena:1};h2.krok({t:t0+12e4,pary:{'AAA/USD':{bid:9.9,ask:10.1,obrot:5e4,krok:.001},'BBB/USD':{bid:9.96,ask:10.05,obrot:10,krok:.001}},ref:{AAA:10,BBB:10}},[],t0);assert.equal(h2.w[0].poz['BBB/USD'].ostCena,9.96);assert.equal(h2.q.at(-1).sp['BBB/USD'],false);assert(h2.q.at(-1).F['BBB/USD']);console.log('OK sprzedaż po 4 h, omijanie spadków, mały obrót')}

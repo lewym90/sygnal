@@ -1,0 +1,8 @@
+// co stało się przez następną dobę z monetami, które zostały na koniec dnia
+import fs from 'fs';const Rr={};let dni;for(const c of[0,1]){const x=JSON.parse(fs.readFileSync(`rxtr/zost_${c}.json`));dni=x.dni;Object.assign(Rr,x.R)}
+const C=fs.existsSync('rxtr/noc.json')?JSON.parse(fs.readFileSync('rxtr/noc.json')):{};const sl=ms=>new Promise(r=>setTimeout(r,ms));
+const po=async(m,d)=>{const k=m+d;if(C[k]!==undefined)return C[k];const t=Date.parse(d+'T00:00:00Z')+864e5;for(let i=0;i<4;i++)try{const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${m}USDT&interval=1h&startTime=${t}&limit=24`);const x=await r.json();if(Array.isArray(x)&&x.length)return C[k]=[+x[3]?.[4]/+x[0][1]-1,+x[7]?.[4]/+x[0][1]-1,+x.at(-1)[4]/+x[0][1]-1];return C[k]=null}catch{await sl(800)}return null};
+const s=a=>a.reduce((x,y)=>x+y,0)/a.length;
+for(const n in Rr){const a=[],b=[],nu=[];for(let i=0;i<dni.length;i++){const[f,,,,z]=Rr[n][i];let s4=0,s24=0,v=0;for(const[m,w]of z||[]){const p=await po(m,dni[i]);v+=w;if(p){s4+=w*(p[0]||0);s24+=w*(p[2]||0)}}a.push(f);b.push(f+(/4h|F1/.test(n)?s4:s24));nu.push(v)}
+ const m=s(b),sd=Math.sqrt(s(b.map(x=>(x-m)**2)));console.log(n.padEnd(12),'sam dzień',s(a).toFixed(1),'| z tym, co po nocy',m.toFixed(1),'±',(sd/Math.sqrt(b.length)).toFixed(1),'na +',(b.filter(x=>x>0).length/b.length*100).toFixed(0)+'%','najg',Math.min(...b).toFixed(0),'zostało śr $',s(nu).toFixed(0),'|',b.map(x=>x.toFixed(0)).join(' '))}
+fs.writeFileSync('rxtr/noc.json',JSON.stringify(C));

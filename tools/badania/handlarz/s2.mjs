@@ -1,0 +1,9 @@
+import fs from 'fs';import {wczytaj,mm} from './mm.mjs';
+const hg=new Set(Object.keys(JSON.parse(fs.readFileSync('rxtr/hg.json')))),K=960;
+const B={pop:200,popo:10800,udz:.3,lat:2,co:6,wal:'USD',rez:10,wg:'sel',rowno:1,filtr:null,wiek:1,m:.005,ma:.002,cap:.2,maxh:4},Q={f60:.004,f5:.0015,maxz:.1,sp1:.015,spadl:.03,spadh:6},ZL={szansa:.5,udz:.15,lat:4,co:8};
+const F={maxh:4,spadl:.05,spadh:6},R1={...B,ryz:.005,maxh:0};export const W={'R1':R1,'F1':{...R1,...F},'R2':{...R1,m:.003,ryz:.01},'F2':{...R1,m:.003,ryz:.01,...F},'H1':{...R1,ryz:0,filtr:{h:.02,m:.01,d:.1,z:.06}},'F3':{...R1,ryz:0,filtr:{h:.02,m:.01,d:.1,z:.06},...F},'R1 źle':{...R1,...ZL},'F1 źle':{...R1,...F,...ZL},'F1 500':{...R1,...F,kap:137,min:2.74},'F1 20t':{...R1,...F,kap:5480,szt:1200}};
+const [,,cz,ile]=process.argv,naz=Object.keys(W).filter((_,i)=>i%(+ile||1)===(+cz||0)),dni=fs.readdirSync('rxtr').filter(d=>/^20/.test(d)&&fs.existsSync(`rxtr/${d}/bok`)&&d!=='2026-12-26').sort(),R={};
+for(const d of dni){const D=wczytaj('rxtr',d);for(const n of naz){delete D.HP;delete D.hmax;const r=mm([D],W[n]),x=r.W[0];(R[n]??=[]).push([x.osobno.F+(W[n].hg?x.hed:0),x.inv,x.n,D.hmax||0,x.zost])}}
+if(cz==='0')console.log(dni.map(d=>d.slice(5)).join(' '));for(const n of naz){const r=R[n],a=r.map(x=>x[0]),s=a=>a.reduce((x,y)=>x+y,0)/a.length,m=s(a),sd=Math.sqrt(s(a.map(x=>(x-m)**2)));console.log(n.padEnd(24),'śr',m.toFixed(1).padStart(6),'±',(sd/Math.sqrt(a.length)).toFixed(1),'med',[...a].sort((x,y)=>x-y)[a.length>>1].toFixed(1),'na +',(a.filter(x=>x>0).length/a.length*100).toFixed(0)+'%','najg',Math.min(...a).toFixed(0),'inv',s(r.map(x=>x[1])).toFixed(0),'n',s(r.map(x=>x[2])).toFixed(0),'kontr. maks',Math.max(...r.map(x=>x[3])).toFixed(0),'|',a.map(x=>x.toFixed(0)).join(' '))}
+
+fs.writeFileSync('rxtr/zost_'+(cz||0)+'.json',JSON.stringify({dni,R}));

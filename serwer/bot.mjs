@@ -9,6 +9,7 @@ import { Lowca, nowyLowca, zakres } from './bot-lowca.mjs';
 import { instrumenty, ceny as cenyKraken, ksiega as ksiegaKraken, OPLATY_KRAKEN, wszystkieKontrakty, tickery, swieceK, tasma } from './kraken.mjs';
 import { Oderwania, nowyOder, wartoscOder } from './bot-oder.mjs';
 import { Pajeczyna, nowyPajak } from './bot-pajak.mjs';
+import { Handel, nowyHandel, wartoscHandel } from './bot-handel.mjs';
 import { dolek } from './dolek.mjs';
 import { doplyw } from './doplyw.mjs';
 import { panika } from './panika.mjs';
@@ -22,7 +23,7 @@ const { GONIEC_URL, GONIEC_KLUCZ } = process.env;
 fs.mkdirSync(DANE, { recursive: true });
 const PLIK = path.join(DANE, 'bot.json');
 const KAPITAL_PLN = 500, KWOTY = [500, 1000, 2000, 5000, 20000], CO_MS = 4000, GODZ_RAPORTU = 21, TYDZIEN = 7 * 864e5;
-const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', e10s: 'Euro, częściej (surowo)', e20s: 'Euro, ostrożniej (surowo)', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki łowca, 2 naraz', s1: 'Szybki łowca, całość', tr: 'Trend BTC i ETH', dp: 'Duet, po połowie', dc: 'Duet, na całość', kp: 'Duet Kraken, po połowie', kc: 'Duet Kraken, na całość', bd: 'BTC w dołku', bs: 'BTC na sygnał', ko: 'Łowca Kraken, częściej', kg: 'Łowca Kraken, ostrożniej', pa: 'Panika, 2 dni', px: 'Pajęczyna, po połowie', pz: 'Pajęczyna, na całość' };
+const NAZWY = { e10: 'Euro, częściej', e20: 'Euro, ostrożniej', u10: 'Dolar, częściej', u20: 'Dolar, ostrożniej', e10d: 'Euro, duże monety', u10d: 'Dolar, duże monety', e10s: 'Euro, częściej (surowo)', e20s: 'Euro, ostrożniej (surowo)', l5: 'Łowca, ostrożniej', l4: 'Łowca, częściej', s2: 'Szybki łowca, 2 naraz', s1: 'Szybki łowca, całość', tr: 'Trend BTC i ETH', dp: 'Duet, po połowie', dc: 'Duet, na całość', kp: 'Duet Kraken, po połowie', kc: 'Duet Kraken, na całość', bd: 'BTC w dołku', bs: 'BTC na sygnał', ko: 'Łowca Kraken, częściej', kg: 'Łowca Kraken, ostrożniej', pa: 'Panika, 2 dni', px: 'Pajęczyna, po połowie', pz: 'Pajęczyna, na całość', hz: 'Handlarz', h4: 'Handlarz, do 4 godzin' };
 const RX = 'https://revx.revolut.com/api/1.0/public/', BN = 'https://data-api.binance.vision/api/v3/';
 const spij = ms => new Promise(r => setTimeout(r, ms));
 const pobierz = async u => { const r = await fetch(u, { headers: { 'user-agent': 'sygnal-bot/1.0', accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); if (!r.ok) { const e = new Error(new URL(u).hostname + ' ' + r.status); e.kod = r.status; e.czekaj = +r.headers.get('retry-after') || 0; throw e; } return r.json(); };
@@ -83,6 +84,8 @@ while (!stan) {
 // bot dołożony w trakcie: własny start, reszta gra dalej na swoich kontach
 const PAJAKI = [['px', 0.5], ['pz', 1]], dolozony = !stan.boty.pajak;
 if (dolozony) stan.boty.pajak = PAJAKI.flatMap(([id, c]) => KWOTY.map(z => nowyPajak(id + (z === KAPITAL_PLN ? '' : '@' + z), c, z / stan.kurs.USD, Date.now())));
+const HANDLARZE = [['hz', { m: 0.005, ma: 0.002, cap: 0.2, ryz: 0.005 }], ['h4', { m: 0.005, ma: 0.002, cap: 0.2, ryz: 0.005, maksH: 4, spadek: 0.05 }]], dolozonyH = !stan.boty.handel;
+if (dolozonyH) stan.boty.handel = HANDLARZE.flatMap(([id, o]) => KWOTY.map(z => nowyHandel(id + (z === KAPITAL_PLN ? '' : '@' + z), o, z / stan.kurs.USD, Date.now())));
 const B = stan.boty, widoczne = Object.values(B).flat(), RODZAJ = new Map(Object.entries(B).flatMap(([r, l]) => l.map(v => [v, r]))), baza = v => v.id.split('@')[0], podstawowe = widoczne.filter(v => !v.id.includes('@'));
 // zmiana zasady trendu bez zerowania kont: kierunek liczymy od razu jeszcze raz, a otwartym pozycjom dopisujemy cenę wejścia
 if (stan.zasada !== 2) { for (const v of [...B.trend, ...B.duet, ...B.kraken]) { v.dzienSygn = 0; for (const [s, p] of Object.entries(v.fut || {})) if (p.ile && p.we == null) { const r = v.ostatnie.findLast(x => x[1] === s && 'WD'.includes(x[2])); p.we = r?.[3] ?? p.cena; p.od = r?.[0] ?? p.t; p.wyn = p.ile * (p.cena - p.we) - Math.abs(p.ile) * p.we * (B.kraken.includes(v) ? 0.0005 : 0.0006); } } stan.zasada = 2; }
@@ -98,7 +101,7 @@ const lowca = new Lowca(silnik, B.lowca), szybki = new Szybki(silnik, [...B.szyb
 // Kraken Futures: osobny silnik, bo inna giełda, inne ceny i opłaty
 const silnikK = new Silnik([], OPLATY_KRAKEN), szybkiK = new Szybki(silnikK, B.kraken);
 const silnikO = { wartosc: wartoscOder };
-const silnikOd = v => ({ surowy: silnikS, kraken: silnikK, oderw: silnikO, pajak: silnikO })[RODZAJ.get(v)] || silnik, wartosc = v => silnikOd(v).wartosc(v);
+const silnikOd = v => ({ surowy: silnikS, kraken: silnikK, oderw: silnikO, pajak: silnikO, handel: { wartosc: wartoscHandel } })[RODZAJ.get(v)] || silnik, wartosc = v => silnikOd(v).wartosc(v);
 const rzadko = (p, ile) => { const n = Math.ceil(p.length / ile); return n < 2 ? p : p.filter((_, i) => i % n === 0 || i === p.length - 1); };
 // koniec n-tego tygodnia pracy (przestoje serwera się nie liczą)
 const koniecTygodnia = n => stan.start + n * TYDZIEN + stal(stan);
@@ -112,7 +115,7 @@ const trzyma = (v, k) => [
 const zapisz = () => {
   const widok = { start: stan.start, kapital: KAPITAL_PLN, seria: SERIA, czas: ost.czas, blad: ost.blad, zegar: przesuniecie(), kwoty: KWOTY, tydzien: stan.tygodnie.length + 1, podsumowanie: koniecTygodnia(stan.tygodnie.length + 1), kraken: { czas: ostK.czas, blad: ostK.blad }, warianty: widoczne.map(v => {
     const k = stan.kurs[v.waluta], w = wartosc(v), p = podsumuj(v, w), rodzaj = RODZAJ.get(v);
-    return { id: v.id, baza: baza(v), nazwa: NAZWY[baza(v)], kapital: Math.round(v.kapital * k), rodzaj, raty: rodzaj === 'btc' ? { w: v.wDolku, n: v.rat, sygnal: v.sygnal } : undefined, tyg: stan.tygodnie.map(x => +(x.zysk[v.id] ?? 0).toFixed(2)), kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), otwarte: v.otw?.map(p => [p.m, p.zn]), gra: trzyma(v, k).slice(0, 8), graIle: trzyma(v, k).length, czeka: v.czesc && v.otw ? pajak.obserwuje || 0 : v.otw ? oder.obserwuje || 0 : v.K ? lowca.czeka(v) : v.miejsca ? Object.keys((rodzaj === 'kraken' ? szybkiK : szybki).poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
+    return { id: v.id, baza: baza(v), nazwa: NAZWY[baza(v)], kapital: Math.round(v.kapital * k), rodzaj, raty: rodzaj === 'btc' ? { w: v.wDolku, n: v.rat, sygnal: v.sygnal } : undefined, tyg: stan.tygodnie.map(x => +(x.zysk[v.id] ?? 0).toFixed(2)), kier: v.fut && Object.entries(v.fut).map(([s, p]) => [s, p.w]), start: v.start, przerwa: stal(v), otwarte: v.otw?.map(p => [p.m, p.zn]), gra: trzyma(v, k).slice(0, 8), graIle: trzyma(v, k).length, czeka: v.han ? handel.ile : v.czesc && v.otw ? pajak.obserwuje || 0 : v.otw ? oder.obserwuje || 0 : v.K ? lowca.czeka(v) : v.miejsca ? Object.keys((rodzaj === 'kraken' ? szybkiK : szybki).poziomy).length : undefined, wartosc: w * k, zysk: p.zysk * k, pct: p.pct, dzis: (w / v.dzien.od - 1), bezNajlepszej: p.bezNajlepszej * k,
       najlepsza: p.najlepsza && [p.najlepsza[0], p.najlepsza[1] * k], najgorsza: p.najgorsza && [p.najgorsza[0], p.najgorsza[1] * k], kupna: v.kupna, sprzedaze: v.sprzedaze, awaryjne: v.awaryjne, obrot: v.obrot * k,
       dolek: v.dolek, wMonetach: p.wMonetach, pauza: !!v.stopDnia, monety: v.prog && !v.id.includes('@') ? Object.entries(v.monety).map(([m, x]) => [m, +(x.wynik * k).toFixed(2), x.n]).sort((a, b) => b[1] - a[1]) : undefined, dniPlus: v.dni.filter(x => x.r > 0).length, dniRazem: dniGry(v).length, punkty: rzadko(v.punkty, v.id.includes('@') ? 100 : 250).map(([t, x]) => [t, +(x * k).toFixed(2)]), ostatnie: v.ostatnie.slice(-12).reverse().map(([t, m, r, c, kw, z]) => [t, m, r, c, kw * k, z * k]) };
   }) };
@@ -230,6 +233,32 @@ async function petlaPajak() {
     await spij(Math.max(1000, Math.min(120e3, 20e3 * 2 ** Math.min(bl, 3)) - (Date.now() - t0)));
   }
 }
+// Handlarz: własna pętla; ceny bierze z ostatniej migawki, a transakcje z listy z podaną księgą i stroną
+let mig = null; const zak = new Set();
+const handel = new Handel(B.handel, (v, r) => silnik.zapisz(v, r), async m => {
+  const [a, c] = await Promise.all([pobierz(BN + `klines?symbol=${m}USDT&interval=1m&limit=65`), pobierz(BN + `klines?symbol=${m}USDT&interval=5m&limit=75`)]);
+  return { min: a.map(x => [x[0] / 60e3, +x[4]]), kw: c.map(x => [x[0] / 60e3, +x[4]]) };
+});
+async function transakcjeUE() { // od najnowszych, aż dojdziemy do już znanych (najwyżej 6 stron)
+  const w = []; let c = '';
+  for (let i = 0; i < 6; i++) { const x = await pobierz(RX + 'trades/all?region=EEA&limit=100' + (c && '&cursor=' + encodeURIComponent(c))), l = x.data || []; let stare = 0;
+    for (const y of l) { if (zak.has(y.id)) stare++; else { zak.add(y.id); if (y.region === 'EEA') w.push({ id: y.id, t: +y.timestamp, para: y.symbol, cena: +y.price, ile: +y.quantity, kupuje: y.side === 'buy' }); } }
+    c = x.metadata?.next_cursor; if (stare || !c || zak.size <= 100 || l.length < 100) break; await spij(600); }
+  if (zak.size > 30000) { const l = [...zak].slice(-15000); zak.clear(); l.forEach(x => zak.add(x)); }
+  return w;
+}
+const PLIK_H = path.join(DANE, 'handel-ruch.json'); // ruch z ostatnich 3 godzin, żeby po restarcie serwera nie zaczynać od zera
+try { const x = JSON.parse(fs.readFileSync(PLIK_H, 'utf8')), od = Date.now() - 3 * 3600e3; for (const [k, l] of Object.entries(x)) handel.pop[k] = l.filter(y => y[0] > od); } catch {}
+async function petlaHandel() {
+  let ostT = 0, zapisano = Date.now();
+  for (let bl = 0; ;) {
+    const t0 = Date.now();
+    try { if (mig && mig.t !== ostT) { ostT = mig.t; const m = mig, tr = await transakcjeUE(); const mon = handel.krok(m, tr, t0 - 1500); handel.uzupelnij([...new Set(mon)], m.t).catch(() => {});
+      if (t0 - zapisano > 5 * 60e3) { zapisano = t0; fs.writeFileSync(PLIK_H + '.tmp', JSON.stringify(handel.pop)); fs.renameSync(PLIK_H + '.tmp', PLIK_H); } } bl = 0; }
+    catch (e) { bl++; if (bl % 20 === 1) console.warn('handlarz:', opis(e)); }
+    await spij(Math.max(800, Math.min(60e3, CO_MS * 2 ** Math.min(bl, 4)) - (Date.now() - t0)));
+  }
+}
 async function petlaKraken() {
   for (let bl = 0; ;) {
     const t0 = Date.now();
@@ -252,6 +281,7 @@ async function migawka() {
   const trans = tr.data.map(x => ({ id: x.tid, t: Date.parse(x.tdt), para: x.aid + '/' + x.pc, cena: +x.p, ile: +x.q }));
   // transakcje „z przyszłości” = zegar serwera się spóźnia
   if (Math.max(...trans.map(x => x.t)) > Date.now() + 10000) { await synchronizuj(); throw new Error('zły zegar serwera'); }
+  mig = { t, pary, ref };
   nagranie.dodaj(t, pary, ref, eurusd, trans);
   silnik.krok({ t, pary, ref, eurusd }, trans); silnikS.krok({ t, pary, ref, eurusd }, trans);
   // gdy łowca kupuje albo wychodzi: sprawdź, ile naprawdę stoi na giełdzie (najwyżej 4 monety naraz, żeby nie zgubić rytmu)
@@ -286,7 +316,8 @@ async function raporty() {
 
 if (nowy) await wyslij(`🤖 Boty wystartowały od zera\nWszystkie i na wszystkich kwotach (500 zł, 1, 2, 5 i 20 tys.) ruszyły w tej samej chwili. Doszedł nowy: „Panika, 2 dni”. Kupuje 10 największych monet, gdy leci cały rynek naraz, i sprzedaje je po 48 godzinach.\nPieniądze są wirtualne, ceny prawdziwe. Wynik przyjdzie codziennie po ${GODZ_RAPORTU}:00, a podsumowanie co tydzień. Boty grają bez końca.`);
 if (dolozony && !nowy) await wyslij('🤖 Doszły dwa boty: „Pajęczyna, po połowie” i „Pajęczyna, na całość”\nGdy ktoś jednym dużym zleceniem zepchnie cenę na Krakenie, a na Binance kurs stoi, kupują tanio i sprzedają, gdy cena wróci. Zdarza się to co kilka dni.\nPozostałe boty grają dalej bez zmian. Pieniądze są na niby.');
-petlaKraken(); petlaOder(); petlaPajak();
+if (dolozonyH && !nowy) await wyslij('🤖 Doszły dwa boty: „Handlarz” oraz „Handlarz, do 4 godzin”\nNa Revolut X wielu ludzi sprzedaje mniejsze monety za tanio i kupuje za drogo. Handlarz kupuje od pierwszych i sprzedaje drugim, przez całą dobę. W testach wyszło niewiele, więc to próba, a nie pewny zysk.\nPozostałe boty grają dalej bez zmian. Pieniądze są na niby.');
+petlaKraken(); petlaOder(); petlaPajak(); petlaHandel();
 let nrPunktu = 0, bledy = 0, zapis = 0, punkt = widoczne[0].punkty.at(-1)[0], ok = Date.now();
 for (;;) {
   const t0 = Date.now();

@@ -1,0 +1,5 @@
+// tydzień jednym ciągiem: to, co kupione, przechodzi na następny dzień
+import {wczytaj,mm} from './mm.mjs';import {W} from './mmoos4.mjs';
+const dni=['09','10','11','12','13','14','15'].map(x=>'2026-11-'+x),D=dni.map(d=>wczytaj('rxtr',d)),Z=3.65;
+for(const n of ['R1','R2','N1 (bez ryz)','H1 (omija wystrzały)','R1 co druga trans.','R1 wszystko naraz źle','R2 wszystko naraz źle','R1 500 zł','R1 1000 zł','R1 2000 zł','R1 20 tys.','R1 50 tys.']){const o={...W[n],laczone:true},k=o.kap||1370,r=mm(D,o),e=r.W.map(x=>x.eqF),c=r.W.at(-1).eqO;const g=r.W.flatMap(x=>x.gg),dg=g.map((v,i)=>v-(i?g[i-1]:k));let m=k,dd=0;for(const v of g){m=Math.max(m,v);dd=Math.min(dd,v/m-1)}
+ console.log(n.padEnd(24),'tydzień $',(e.at(-1)-k).toFixed(1),'='+((e.at(-1)-k)*Z).toFixed(0)+' zł','ostrożnie',((c-k)*Z).toFixed(0)+' zł','| dni zł',e.map((v,i)=>((v-(i?e[i-1]:k))*Z).toFixed(0)).join(' '),'| godziny na +',(dg.filter(x=>x>0).length/dg.length*100).toFixed(0)+'%','spadek',(dd*100).toFixed(1)+'%','w monetach śr.',r.W.map(x=>x.inv.toFixed(0)).join(' '))}
