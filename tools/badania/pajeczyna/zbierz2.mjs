@@ -1,0 +1,9 @@
+import fs from 'fs';import zlib from 'zlib';
+const E=JSON.parse(fs.readFileSync('G/peg_zd.json')),T0=1672531200000,M5=3e5,U=[...new Map(E.map(e=>[e.m+'_'+e.i,e])).values()];
+const S={BTC:'XBT'},g=async u=>{for(let q=0;q<6;q++){try{const r=await fetch(u,{headers:{'user-agent':'sygnal-bot/1.0',accept:'application/json'},signal:AbortSignal.timeout(60000)});if(r.status===400||r.status===404)return null;if(!r.ok)throw 1;return await r.json()}catch{await new Promise(z=>setTimeout(z,3000*(q+1)))}}return undefined};
+let n=0,bl=0;const l=[...U].reverse(),t0=Date.now();
+await Promise.all(Array.from({length:10},async()=>{for(let e;(e=l.pop());){const f=`peg/${e.m}_${e.i}.json.gz`;if(!fs.existsSync(f)){const tb=T0+e.i*M5,sy=S[e.m]||e.m,B='https://data-api.binance.vision/api/v3/klines?symbol='+e.m+'USDT';
+ const[k,s,b]=await Promise.all([g(`https://futures.kraken.com/api/charts/v1/trade/PF_${sy}USD/1m?from=${tb/1000-600}&to=${tb/1000+4500}`),g(B+`&interval=1s&startTime=${tb-60e3}&limit=1000`),g(B+`&interval=1m&startTime=${tb-600e3}&limit=85`)]);
+ const w=[];let tok=null,zle=!k||!s||!b;for(let q=0;q<8;q++){const d=await g(`https://futures.kraken.com/api/history/v3/market/PF_${sy}USD/executions?count=1000&sort=asc&since=${tb-10e3}&before=${tb+M5+900e3}`+(tok?'&continuationToken='+encodeURIComponent(tok):''));if(!d){zle=true;break}for(const x of d.elements||[]){const y=x.event?.Execution?.execution;if(y)w.push([y.timestamp-tb,+y.price,+y.quantity,y.takerOrder.direction==='Buy'?1:-1])}tok=d.continuationToken;if(!tok||!d.elements.length)break}
+ if(zle){bl++}else fs.writeFileSync(f,zlib.gzipSync(JSON.stringify({ucieto:!!tok&&w.length>=8000,t:w,k:k.candles.map(x=>[(x.time-tb)/1000,+x.open,+x.high,+x.low,+x.close,+x.volume]),s:s.map(x=>[(x[0]-tb)/1000,+x[2],+x[3],+x[4]]),b:b.map(x=>[(x[0]-tb)/1000,+x[1],+x[2],+x[3],+x[4]])})))}
+ n++;if(n%100===0)console.log(n,U.length,'błędów',bl,Math.round((Date.now()-t0)/1000)+'s')}}));console.log('GOTOWE',n,bl);

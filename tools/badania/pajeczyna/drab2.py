@@ -1,0 +1,18 @@
+import sys;sys.path.insert(0,'G')
+from port import *
+W={12:.1,16:.2,20:.3,25:.4,30:.5,40:.5};H=.003
+print('== odporność (potrącenie 0,3%)')
+opis('baza',W,L=1,hc=H)
+for nm,s in {'stawki x0.5':{k:v*.5 for k,v in W.items()},'stawki x1.5':{k:v*1.5 for k,v in W.items()},'x2':{k:v*2 for k,v in W.items()},'równe .25':{k:.25 for k in W},'od K14':{14:.15,20:.3,30:.5},'od K16':{16:.2,20:.3,25:.4,30:.5,40:.5},'od K20':{20:.3,25:.4,30:.5,40:.5},'od K10':{10:.07,12:.1,16:.2,20:.3,25:.4,30:.5,40:.5}}.items():opis(nm,s,L=1,hc=H)
+for v in(2e5,1e6,2e6):opis(f'obrót >{v:.0e}',W,L=1,hc=H,vmin=v)
+opis('obrót 0.5-10M',W,L=1,hc=H,maska=(D.v24<1e7).values)
+opis('najwyżej 50% na monetę',W,L=1,Lm=.5,hc=H);opis('najwyżej 35% na monetę',W,L=1,Lm=.35,hc=H);opis('L1.5, 50% na monetę',W,L=1.5,Lm=.5,hc=H);opis('L2, 50% na monetę',W,L=2,Lm=.5,hc=H)
+opis('tylko kupno',W,L=1,hc=H,maska=(D.zn>0).values);opis('tylko sprzedaż',W,L=1,hc=H,maska=(D.zn<0).values)
+for k in(137,1370,5480,27400):opis(f'kapitał {k}$, bez procentu składanego nie liczę',W,L=1,hc=H,kap=float(k),od=2026)
+for k in(137,1370,5480,27400):opis(f'kapitał {k}$ od 2025',W,L=1,hc=H,kap=float(k),od=2025,ud=.1)
+mr,dz,dm=opis('baza',W,L=1,hc=H);q=np.r_[dz]/np.r_[1370,dz[:-1]]-1;i=np.argsort(-q);t=pd.Timestamp('2023-01-01')+pd.to_timedelta(np.arange(len(q)),'D')
+print('najlepsze dni',[(str(t[j].date()),f'{q[j]:+.0%}') for j in i[:12]]);print('najgorsze',[(str(t[j].date()),f'{q[j]:+.0%}') for j in i[::-1][:8]])
+for n in(3,5,10,20):z=q.copy();z[i[:n]]=0;print(f'bez {n} najlepszych dni: mies. {np.prod(1+z)**(30.4/len(z))-1:+.1%}')
+print('dni: bez gry',f'{(q==0).mean():.0%}','plus',f'{(q>0).mean():.0%}','minus',f'{(q<0).mean():.0%}','śr plus',f'{q[q>0].mean():+.1%}','śr minus',f'{q[q<0].mean():+.1%}')
+print('miesiące',[f'{x:+.0%}' for x in mr.values])
+np.save('G/drab_dni.npy',q)

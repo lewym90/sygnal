@@ -545,7 +545,7 @@ function slupki(v, od, teraz) {
   return { dni, lista: out };
 }
 const OPISY = { e10: 'mały zysk, ale często', e20: 'większy zysk, ale rzadziej', u10: 'mały zysk, ale często', u20: 'większy zysk, ale rzadziej', e10d: 'tylko 19 dużych monet', u10d: 'tylko 19 dużych monet', e10s: 'gorsze warunki niż „częściej”', e20s: 'gorsze warunki niż „ostrożniej”',
-  l5: 'czeka na bardzo duży spadek', l4: 'czeka na duży spadek', s2: 'łapie dwa nagłe spadki naraz', s1: 'wszystko na jeden spadek', tr: 'gra na wzrost albo na spadek', dp: 'szybki łowca i trend', dc: 'szybki łowca i trend', kp: 'jak Duet, na giełdzie Kraken', kc: 'jak Duet, na giełdzie Kraken', bd: 'kupuje ratami, gdy jest tanio', bs: 'czeka na odwrócenie trendu', ko: 'gra przeciw nagłym skokom ceny', kg: 'gra tylko przy największych skokach', pa: 'kupuje, gdy leci cały rynek' };
+  l5: 'czeka na bardzo duży spadek', l4: 'czeka na duży spadek', s2: 'łapie dwa nagłe spadki naraz', s1: 'wszystko na jeden spadek', tr: 'gra na wzrost albo na spadek', dp: 'szybki łowca i trend', dc: 'szybki łowca i trend', kp: 'jak Duet, na giełdzie Kraken', kc: 'jak Duet, na giełdzie Kraken', bd: 'kupuje ratami, gdy jest tanio', bs: 'czeka na odwrócenie trendu', ko: 'gra przeciw nagłym skokom ceny', kg: 'gra tylko przy największych skokach', pa: 'kupuje, gdy leci cały rynek', px: 'odskoki ceny na Krakenie', pz: 'odskoki ceny na Krakenie' };
 const rodz = x => x.rodzaj || (x.lowca ? 'lowca' : 'posrednik');
 const KWOTA_KR = q => q < 1000 ? q + ' zł' : q / 1000 + ' tys.';
 // warunki próby: zysk, zysk także bez najlepszej monety i co najmniej 60% dni na plusie
@@ -566,9 +566,9 @@ function renderBot() {
   el.innerHTML = (jeden ? '<button class="btn ghost wroc" data-boty>‹ Wszystkie boty</button>' : '') + `<h2 class="mtyt">${esc(tytulBota())}</h2>` + uwaga + (jeden ? botSzczegoly(b, q => wez(ID, q), kwoty, teraz, praca) : botLista(b, wez, bazy, kwoty, teraz, praca, stare));
 }
 function botLista(b, wez, bazy, kwoty, teraz, praca, stare) {
-  const q = st.botK, l = bazy.map(x => wez(x.id, q)).sort((a, c) => c.wartosc - a.wartosc), naj = l[0], rowno = bazy.every(x => Math.abs(x.start - bazy[0].start) < GODZ);
+  const q = st.botK, l = bazy.map(x => wez(x.id, q)).sort((a, c) => c.wartosc - a.wartosc), naj = l[0];
   const gral = x => x.kupna + x.sprzedaze + x.awaryjne > 0, cisza = l.filter(x => !gral(x)), id = x => x.id.split('@')[0];
-  const opis = x => rowno ? OPISY[id(x)] || '' : 'gra ' + czasPracy(praca(x));
+  const opis = x => (OPISY[id(x)] || '') + (Math.abs(x.start - bazy[0].start) < GODZ ? '' : `, od ${dzienM(x.start)}`); // bot dołożony później ma własny start
   const wBiegu = praca(bazy[0]), tyg = b.tydzien || 1, nast = b.podsumowanie || bazy[0].start + (bazy[0].przerwa || 0) + 7 * DOBA, dobre = bazy.filter(zalicza), szczyt = Object.fromEntries(kwoty.map(k => [k, Math.max(...bazy.map(x => wez(x.id, k).wartosc))]));
   return `<p class="bdata">${stare ? '' : `Stan z ${kiedyPL(teraz)}. `}Pieniądze są na niby, ceny prawdziwe.</p>
   <div class="tylko-tel"><div class="ile">Ile wpłacasz do jednego bota?</div>
@@ -594,6 +594,7 @@ const JAK = {
   duet: v => `Dwa boty na jednym koncie: szybki łowca i trend. „Po połowie” daje każdemu pół pieniędzy, „na całość” daje każdemu wszystko, więc i zysk, i strata mogą być większe.`,
   btc: v => v.raty?.w ? `Kupuje bitcoina w 20 ratach, najwyżej jedną na tydzień i tylko wtedy, gdy kosztuje mniej, niż średnio zapłacili za niego wszyscy. Kupionych rat: ${v.raty.n}. Gdy trend się odwróci, dokłada resztę, a sprzedaje, gdy trend znów się złamie.` : 'Czeka, aż bitcoin odwróci trend w górę, i wtedy kupuje za wszystko. Sprzedaje, gdy trend się złamie. To porównanie dla bota „BTC w dołku”.',
   panika: v => `Czeka, aż w jedną dobę co czwarta z 40 największych monet spadnie o ponad 15%. Wtedy kupuje po równo 10 największych i sprzedaje je po 48 godzinach. Zdarza się to średnio 6–7 razy w roku, więc przez większość czasu nic nie robi.`,
+  pajak: v => `Pilnuje ${v.czeka ? odm(v.czeka, 'monety', 'monet', 'monet') : 'wszystkich płynnych monet'} na giełdzie Kraken. Gdy ktoś jednym dużym zleceniem zepchnie cenę o ponad 5%, a na Binance kurs stoi, bot kupuje tanio i sprzedaje, gdy cena wróci. Gdy cena wystrzeli w górę, gra odwrotnie. Trwa to zwykle kilka minut, najwyżej godzinę. Gdy leci cały rynek, nie gra. „Po połowie” stawia na jedną okazję pół pieniędzy, „na całość” wszystko. Okazje trafiają się co kilka dni.`,
   oderw: v => `Pilnuje ${v.czeka ? odm(v.czeka, 'monety', 'monet', 'monet') : 'wszystkich płynnych monet'} na giełdzie Kraken. Gdy cena którejś nagle odskoczy w kilka minut dużo dalej niż zwykle, gra na jej powrót: po spadku na wzrost, po wystrzale na spadek. Wychodzi po odbiciu, najpóźniej po godzinie. Najwyżej 5 monet naraz.`,
   kraken: v => `Gra tak jak Duet, ale liczy prawdziwe ceny i opłaty giełdy Kraken, na której dałoby się to robić naprawdę. „Po połowie” daje łowcy i trendowi po pół pieniędzy, „na całość” każdemu wszystko.`,
 };
